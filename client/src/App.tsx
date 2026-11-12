@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { LanguageProvider } from './context/LanguageContext';
 import { AuthProvider } from './context/AuthContext';
 import { Navbar } from './components/common/Navbar';
@@ -8,73 +8,108 @@ import { HomePage } from './pages/HomePage';
 import { RegisterPage } from './pages/RegisterPage';
 import { LoginPage } from './pages/LoginPage';
 import { OnboardingPage } from './pages/OnboardingPage';
-import { DashboardPlaceholderPage } from './pages/DashboardPlaceholderPage';
 import { ExamDetailsPlaceholderPage } from './pages/ExamDetailsPlaceholderPage';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { PublicOnlyRoute } from './components/auth/PublicOnlyRoute';
+import { DashboardLayout } from './components/dashboard/DashboardLayout';
+import { DashboardOverviewPage } from './pages/dashboard/DashboardOverviewPage';
+import { ProfileSettingsPage } from './pages/dashboard/ProfileSettingsPage';
+import { ComingSoonWorkspacePage } from './pages/dashboard/ComingSoonWorkspacePage';
+
+const AppContent: React.FC = () => {
+  const location = useLocation();
+  const isDashboardRoute = location.pathname.startsWith('/dashboard');
+
+  return (
+    <div className="min-h-screen bg-[#F8F7FC] text-darkText font-sans flex flex-col justify-between selection:bg-brand-200 selection:text-deepPurple">
+      {/* Show marketing navbar only on public pages */}
+      {!isDashboardRoute && <Navbar />}
+
+      {/* Main Route Content */}
+      <main className="flex-1 flex flex-col">
+        <Routes>
+          {/* Public Homepage & Exam Details */}
+          <Route path="/" element={<HomePage />} />
+          <Route path="/exams/:examId" element={<ExamDetailsPlaceholderPage />} />
+
+          {/* Authentication Routes (Public only) */}
+          <Route
+            path="/register"
+            element={
+              <PublicOnlyRoute>
+                <RegisterPage />
+              </PublicOnlyRoute>
+            }
+          />
+          <Route
+            path="/login"
+            element={
+              <PublicOnlyRoute>
+                <LoginPage />
+              </PublicOnlyRoute>
+            }
+          />
+
+          {/* Onboarding Route (Protected: requires authentication, but not yet onboarding) */}
+          <Route
+            path="/onboarding"
+            element={
+              <ProtectedRoute requireOnboarding={false}>
+                <OnboardingPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* ======================================================== */}
+          {/* PROTECTED STUDENT DASHBOARD & WORKSPACE ROUTES           */}
+          {/* ======================================================== */}
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute requireOnboarding={true}>
+                <DashboardLayout />
+              </ProtectedRoute>
+            }
+          >
+            {/* Dashboard Overview */}
+            <Route index element={<DashboardOverviewPage />} />
+
+            {/* Workspace Modules */}
+            <Route path="library" element={<ComingSoonWorkspacePage moduleKey="library" />} />
+            <Route path="notes" element={<ComingSoonWorkspacePage moduleKey="notes" />} />
+            <Route path="summaries" element={<ComingSoonWorkspacePage moduleKey="summaries" />} />
+            <Route path="quizzes" element={<ComingSoonWorkspacePage moduleKey="quizzes" />} />
+            <Route path="mock-tests" element={<ComingSoonWorkspacePage moduleKey="mock-tests" />} />
+            <Route path="flashcards" element={<ComingSoonWorkspacePage moduleKey="flashcards" />} />
+            <Route path="planner" element={<ComingSoonWorkspacePage moduleKey="planner" />} />
+            <Route path="performance" element={<ComingSoonWorkspacePage moduleKey="performance" />} />
+            <Route path="previous-papers" element={<ComingSoonWorkspacePage moduleKey="previous-papers" />} />
+            <Route path="current-affairs" element={<ComingSoonWorkspacePage moduleKey="current-affairs" />} />
+
+            {/* Profile & Settings */}
+            <Route path="profile" element={<ProfileSettingsPage />} />
+          </Route>
+
+          {/* Backward compatibility route */}
+          <Route path="/app/dashboard" element={<Navigate to="/dashboard" replace />} />
+
+          {/* Fallback route */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+
+      {/* Show marketing footer only on public pages */}
+      {!isDashboardRoute && <Footer />}
+    </div>
+  );
+};
 
 export const App: React.FC = () => {
   return (
     <LanguageProvider>
       <AuthProvider>
         <BrowserRouter>
-          <div className="min-h-screen bg-[#F8F7FC] text-darkText font-sans flex flex-col justify-between selection:bg-brand-200 selection:text-deepPurple">
-            {/* Sticky Navigation */}
-            <Navbar />
-
-            {/* Main Route Content */}
-            <main className="flex-1">
-              <Routes>
-                {/* Public Homepage & Exam Details */}
-                <Route path="/" element={<HomePage />} />
-                <Route path="/exams/:examId" element={<ExamDetailsPlaceholderPage />} />
-
-                {/* Authentication Routes (Public only) */}
-                <Route
-                  path="/register"
-                  element={
-                    <PublicOnlyRoute>
-                      <RegisterPage />
-                    </PublicOnlyRoute>
-                  }
-                />
-                <Route
-                  path="/login"
-                  element={
-                    <PublicOnlyRoute>
-                      <LoginPage />
-                    </PublicOnlyRoute>
-                  }
-                />
-
-                {/* Onboarding Route (Protected: requires authentication, but not yet onboarding) */}
-                <Route
-                  path="/onboarding"
-                  element={
-                    <ProtectedRoute requireOnboarding={false}>
-                      <OnboardingPage />
-                    </ProtectedRoute>
-                  }
-                />
-
-                {/* Student Workspace (Protected: requires completed onboarding) */}
-                <Route
-                  path="/app/dashboard"
-                  element={
-                    <ProtectedRoute requireOnboarding={true}>
-                      <DashboardPlaceholderPage />
-                    </ProtectedRoute>
-                  }
-                />
-
-                {/* Fallback route */}
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </main>
-
-            {/* Global Footer */}
-            <Footer />
-          </div>
+          <AppContent />
         </BrowserRouter>
       </AuthProvider>
     </LanguageProvider>

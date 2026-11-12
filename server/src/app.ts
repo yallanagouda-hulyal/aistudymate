@@ -3,6 +3,7 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import healthRouter from './routes/health.routes.js';
 import authRouter from './routes/auth.routes.js';
+import studentRouter from './routes/student.routes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { env } from './config/env.js';
 
@@ -26,6 +27,7 @@ export function createApp(): express.Application {
   // Base API routes
   app.use('/api', healthRouter);
   app.use('/api/auth', authRouter);
+  app.use('/api/student', studentRouter);
 
   // Fallback 404 handler
   app.use('*', (req, res) => {

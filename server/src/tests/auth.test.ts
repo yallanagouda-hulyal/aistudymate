@@ -45,7 +45,7 @@ async function runAuthTests() {
         }),
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       const rawCookie = res.headers.get('set-cookie');
       if (rawCookie) {
         authCookie = rawCookie.split(';')[0];
@@ -83,7 +83,7 @@ async function runAuthTests() {
         }),
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       const passed = res.status === 409 && data.success === false && data.error.statusCode === 409;
 
       results.push({
@@ -109,7 +109,7 @@ async function runAuthTests() {
         }),
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       const passed = res.status === 400 && data.success === false && data.error.statusCode === 400;
 
       results.push({
@@ -134,7 +134,7 @@ async function runAuthTests() {
         }),
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       const rawCookie = res.headers.get('set-cookie');
       if (rawCookie) {
         authCookie = rawCookie.split(';')[0];
@@ -168,7 +168,7 @@ async function runAuthTests() {
         }),
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       const passed = res.status === 401 && data.success === false;
 
       results.push({
@@ -191,7 +191,7 @@ async function runAuthTests() {
         },
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       const passed =
         res.status === 200 &&
         data.success === true &&
@@ -215,7 +215,7 @@ async function runAuthTests() {
         method: 'GET',
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       const passed = res.status === 401 && data.success === false;
 
       results.push({
@@ -236,7 +236,7 @@ async function runAuthTests() {
         headers: { Cookie: authCookie },
       });
 
-      const logoutData = await logoutRes.json();
+      const logoutData: any = await logoutRes.json();
       const rawCookie = logoutRes.headers.get('set-cookie') || '';
       const cookieCleared = rawCookie.includes('studymate_token=;') || rawCookie.includes('Max-Age=0') || rawCookie.includes('expires=');
 
@@ -293,7 +293,7 @@ async function runAuthTests() {
         body: JSON.stringify(onboardingPayload),
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
 
       // Verify directly in MongoDB
       const dbStudent = await Student.findOne({ email: testEmail });
@@ -326,7 +326,7 @@ async function runAuthTests() {
         headers: { Cookie: authCookie },
       });
 
-      const data = await res.json();
+      const data: any = await res.json();
       const passed =
         res.status === 200 &&
         data.success === true &&
@@ -363,7 +363,7 @@ async function runAuthTests() {
         method: 'GET',
         headers: { Cookie: authCookie },
       });
-      const authData = await authRes.json();
+      const authData: any = await authRes.json();
 
       const passed =
         unauthRes.status === 401 &&

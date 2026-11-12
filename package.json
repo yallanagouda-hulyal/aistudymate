@@ -1,0 +1,29 @@
+{
+  "name": "ai-studymate-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI StudyMate - AI-Powered Student Learning Platform for Indian Competitive Examinations",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:server": "npm --prefix server run build",
+    "build:client": "npm --prefix client run build",
+    "build": "npm run build:server && npm run build:client",
+    "health": "node -e \"fetch('http://localhost:5000/api/health').then(r=>r.json()).then(d=>console.log(JSON.stringify(d,null,2))).catch(e=>console.error(e))\""
+  },
+  "keywords": [
+    "ai-studymate",
+    "edtech",
+    "ssc",
+    "railway",
+    "police",
+    "exam-prep",
+    "ai-quiz"
+  ],
+  "author": "AI StudyMate Team",
+  "license": "ISC"
+}

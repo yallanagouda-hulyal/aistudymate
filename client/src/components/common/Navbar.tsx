@@ -6,12 +6,16 @@ import {
   X, 
   Languages, 
   ArrowRight,
-  Check
+  Check,
+  LogOut,
+  LayoutDashboard
 } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
+import { useAuth } from '../../context/AuthContext';
 
 export const Navbar: React.FC = () => {
   const { t, language, setLanguage } = useLanguage();
+  const { student, logout } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [isScrolled, setIsScrolled] = useState<boolean>(false);
   const [langDropdownOpen, setLangDropdownOpen] = useState<boolean>(false);
@@ -159,22 +163,58 @@ export const Navbar: React.FC = () => {
               )}
             </div>
 
-            {/* Login Button */}
-            <Link
-              to="/login"
-              className="px-4 py-2 rounded-xl text-xs font-bold text-darkText hover:text-primaryPurple transition-colors"
-            >
-              {t.nav.login}
-            </Link>
+            {/* Login / Dashboard Buttons */}
+            {student ? (
+              <div className="flex items-center space-x-2">
+                <Link
+                  to={student.onboardingCompleted ? '/app/dashboard' : '/onboarding'}
+                  className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold text-darkText bg-lavender/70 hover:bg-lavender border border-brand-200 transition-colors"
+                >
+                  <div className="w-5 h-5 rounded-full bg-primaryPurple text-white flex items-center justify-center text-[10px]">
+                    {student.name.charAt(0).toUpperCase()}
+                  </div>
+                  <span>{student.name.split(' ')[0]}</span>
+                </Link>
 
-            {/* Sign Up Free CTA */}
-            <Link
-              to="/register"
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold bg-primaryPurple text-white hover:bg-deepPurple shadow-soft hover:shadow-soft-lg transition-all duration-200 transform hover:-translate-y-0.5"
-            >
-              <span>{t.nav.signUpFree}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+                <Link
+                  to={student.onboardingCompleted ? '/app/dashboard' : '/onboarding'}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-primaryPurple text-white hover:bg-deepPurple shadow-soft transition-all"
+                >
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  <span>Dashboard</span>
+                </Link>
+
+                <button
+                  onClick={async () => {
+                    await logout();
+                    navigate('/');
+                  }}
+                  title="Logout"
+                  className="p-2 rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Login Button */}
+                <Link
+                  to="/login"
+                  className="px-4 py-2 rounded-xl text-xs font-bold text-darkText hover:text-primaryPurple transition-colors"
+                >
+                  {t.nav.login}
+                </Link>
+
+                {/* Sign Up Free CTA */}
+                <Link
+                  to="/register"
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl text-xs font-bold bg-primaryPurple text-white hover:bg-deepPurple shadow-soft hover:shadow-soft-lg transition-all duration-200 transform hover:-translate-y-0.5"
+                >
+                  <span>{t.nav.signUpFree}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </>
+            )}
           </div>
 
           {/* Mobile Menu & Language Toggle Button */}
@@ -241,21 +281,46 @@ export const Navbar: React.FC = () => {
           </div>
 
           <div className="pt-3 border-t border-surface-border flex flex-col gap-2.5">
-            <Link
-              to="/login"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full text-center py-2.5 rounded-xl text-xs font-bold text-darkText bg-surface-subtle border border-surface-border"
-            >
-              {t.nav.login}
-            </Link>
-            <Link
-              to="/register"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full text-center py-2.5 rounded-xl text-xs font-bold bg-primaryPurple text-white hover:bg-deepPurple shadow-soft flex items-center justify-center gap-1.5"
-            >
-              <span>{t.nav.signUpFree}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </Link>
+            {student ? (
+              <>
+                <Link
+                  to={student.onboardingCompleted ? '/app/dashboard' : '/onboarding'}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center py-2.5 rounded-xl text-xs font-bold bg-primaryPurple text-white hover:bg-deepPurple shadow-soft flex items-center justify-center gap-1.5"
+                >
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  <span>Go to Dashboard</span>
+                </Link>
+                <button
+                  onClick={async () => {
+                    setMobileMenuOpen(false);
+                    await logout();
+                    navigate('/');
+                  }}
+                  className="w-full text-center py-2 rounded-xl text-xs font-semibold text-rose-600 bg-rose-50"
+                >
+                  Log Out ({student.name.split(' ')[0]})
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center py-2.5 rounded-xl text-xs font-bold text-darkText bg-surface-subtle border border-surface-border"
+                >
+                  {t.nav.login}
+                </Link>
+                <Link
+                  to="/register"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-center py-2.5 rounded-xl text-xs font-bold bg-primaryPurple text-white hover:bg-deepPurple shadow-soft flex items-center justify-center gap-1.5"
+                >
+                  <span>{t.nav.signUpFree}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}

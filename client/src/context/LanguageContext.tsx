@@ -177,6 +177,23 @@ export interface Translations {
     step3: string;
     startNow: string;
   };
+  workspaceNav: {
+    dashboard: string;
+    library: string;
+    notes: string;
+    summaries: string;
+    mindmaps: string;
+    flashcards: string;
+    practice: string;
+    mockTests: string;
+    tutor: string;
+    planner: string;
+    pyqBank: string;
+    currentAffairs: string;
+    analytics: string;
+    settings: string;
+    soonBadge: string;
+  };
 }
 
 const translations: Record<Language, Translations> = {
@@ -364,6 +381,23 @@ const translations: Record<Language, Translations> = {
       step3: 'Step 3: Practice in timed mode with instant rationales & analytics',
       startNow: 'Start Free Beta Now',
     },
+    workspaceNav: {
+      dashboard: 'Dashboard',
+      library: 'My Study Space',
+      notes: 'AI Notes',
+      summaries: 'AI Summaries',
+      mindmaps: 'Mind Maps',
+      flashcards: 'Flashcards',
+      practice: 'Practice Zone',
+      mockTests: 'Mock Exams',
+      tutor: 'AI Tutor',
+      planner: 'Study Planner',
+      pyqBank: 'Previous Papers',
+      currentAffairs: 'Current Affairs',
+      analytics: 'Analytics',
+      settings: 'Settings',
+      soonBadge: 'Soon',
+    },
   },
   kn: {
     nav: {
@@ -548,6 +582,23 @@ const translations: Record<Language, Translations> = {
       step2: 'ಹಂತ 2: ಎಐ ಮೂಲಕ 4 ಆಯ್ಕೆಗಳ ಬಹುಆಯ್ಕೆ ಪ್ರಶ್ನೆಗಳನ್ನು ಸಿದ್ಧಪಡಿಸಿ',
       step3: 'ಹಂತ 3: ಟೈಮರ್‌ನೊಂದಿಗೆ ಪರೀಕ್ಷೆ ಎದುರಿಸಿ ತ್ವರಿತ ವಿಶ್ಲೇಷಣೆ ಪಡೆಯಿರಿ',
       startNow: 'ಈಗಲೇ ಉಚಿತ ಬೀಟಾ ಪ್ರಾರಂಭಿಸಿ',
+    },
+    workspaceNav: {
+      dashboard: 'ಡ್ಯಾಶ್‌ಬೋರ್ಡ್',
+      library: 'ನನ್ನ ಸ್ಟಡಿ ಸ್ಪೇಸ್',
+      notes: 'ಎಐ ಟಿಪ್ಪಣಿಗಳು',
+      summaries: 'ಎಐ ಸಾರಾಂಶ',
+      mindmaps: 'ಮೈಂಡ್‌ಮ್ಯಾಪ್‌ಗಳು',
+      flashcards: 'ಫ್ಲ್ಯಾಶ್‌ಕಾರ್ಡ್‌ಗಳು',
+      practice: 'ಅಭ್ಯಾಸ ವಿಭಾಗ',
+      mockTests: 'ಅಣಕು ಪರೀಕ್ಷೆಗಳು',
+      tutor: 'ಎಐ ಟ್ಯೂಟರ್',
+      planner: 'ಅಧ್ಯಯನ ಯೋಜಕ',
+      pyqBank: 'ಹಿಂದಿನ ಪ್ರಶ್ನೆಪತ್ರಿಕೆಗಳು',
+      currentAffairs: 'ಪ್ರಚಲಿತ ಘಟನೆಗಳು',
+      analytics: 'ಪ್ರಗತಿ ವಿಶ್ಲೇಷಣೆ',
+      settings: 'ಸೆಟ್ಟಿಂಗ್‌ಗಳು',
+      soonBadge: 'ಶೀಘ್ರದಲ್ಲೇ',
     },
   },
 };

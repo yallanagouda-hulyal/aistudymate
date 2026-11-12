@@ -1,0 +1,118 @@
+import mongoose, { Document as MongooseDocument, Schema } from 'mongoose';
+
+export type AIJobType = 'notes' | 'summary';
+export type AIJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
+
+export interface IAIJobConfiguration {
+  noteType?: 'short' | 'detailed' | 'chapter_wise' | 'key_points' | 'definitions';
+  summaryType?: 'short' | 'detailed' | 'key_takeaways' | 'revision';
+  pageRange?: {
+    startPage?: number;
+    endPage?: number;
+    allPages?: boolean;
+  };
+  targetExam?: string;
+  customFocus?: string;
+  [key: string]: unknown;
+}
+
+export interface IAIJob extends MongooseDocument {
+  studentId: mongoose.Types.ObjectId;
+  userId?: mongoose.Types.ObjectId; // alias for compatibility
+  documentId: mongoose.Types.ObjectId;
+  jobType: AIJobType;
+  configuration: IAIJobConfiguration;
+  status: AIJobStatus;
+  progressPercentage: number;
+  resultId?: mongoose.Types.ObjectId;
+  errorMessage?: string;
+  attempts: number;
+  maxAttempts: number;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+  estimatedCost: number; // in USD
+  completedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const aiJobSchema = new Schema<IAIJob>(
+  {
+    studentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Student',
+      required: true,
+      index: true,
+      alias: 'userId',
+    },
+    documentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Document',
+      required: true,
+      index: true,
+    },
+    jobType: {
+      type: String,
+      enum: ['notes', 'summary'],
+      required: true,
+      index: true,
+    },
+    configuration: {
+      type: Schema.Types.Mixed,
+      required: true,
+      default: {},
+    },
+    status: {
+      type: String,
+      enum: ['pending', 'processing', 'completed', 'failed'],
+      default: 'pending',
+      index: true,
+    },
+    progressPercentage: {
+      type: Number,
+      default: 0,
+      min: 0,
+      max: 100,
+    },
+    resultId: {
+      type: Schema.Types.ObjectId,
+      default: null,
+    },
+    errorMessage: {
+      type: String,
+      default: null,
+    },
+    attempts: {
+      type: Number,
+      default: 0,
+    },
+    maxAttempts: {
+      type: Number,
+      default: 3,
+    },
+    estimatedInputTokens: {
+      type: Number,
+      default: 0,
+    },
+    estimatedOutputTokens: {
+      type: Number,
+      default: 0,
+    },
+    estimatedCost: {
+      type: Number,
+      default: 0,
+    },
+    completedAt: {
+      type: Date,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+aiJobSchema.index({ studentId: 1, createdAt: -1 });
+aiJobSchema.index({ status: 1, createdAt: 1 });
+aiJobSchema.index({ studentId: 1, documentId: 1, jobType: 1, status: 1 });
+
+export const AIJob = mongoose.model<IAIJob>('AIJob', aiJobSchema);

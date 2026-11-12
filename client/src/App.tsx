@@ -14,6 +14,8 @@ import { PublicOnlyRoute } from './components/auth/PublicOnlyRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { DashboardOverviewPage } from './pages/dashboard/DashboardOverviewPage';
 import { StudyLibraryPage } from './pages/dashboard/StudyLibraryPage';
+import { AINotesPage } from './pages/dashboard/AINotesPage';
+import { AISummariesPage } from './pages/dashboard/AISummariesPage';
 import { ProfileSettingsPage } from './pages/dashboard/ProfileSettingsPage';
 import { ComingSoonWorkspacePage } from './pages/dashboard/ComingSoonWorkspacePage';
 
@@ -77,8 +79,8 @@ const AppContent: React.FC = () => {
 
             {/* Workspace Modules */}
             <Route path="library" element={<StudyLibraryPage />} />
-            <Route path="notes" element={<ComingSoonWorkspacePage moduleKey="notes" />} />
-            <Route path="summaries" element={<ComingSoonWorkspacePage moduleKey="summaries" />} />
+            <Route path="notes" element={<AINotesPage />} />
+            <Route path="summaries" element={<AISummariesPage />} />
             <Route path="quizzes" element={<ComingSoonWorkspacePage moduleKey="quizzes" />} />
             <Route path="mock-tests" element={<ComingSoonWorkspacePage moduleKey="mock-tests" />} />
             <Route path="flashcards" element={<ComingSoonWorkspacePage moduleKey="flashcards" />} />

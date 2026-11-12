@@ -1,0 +1,372 @@
+import OpenAI from 'openai';
+import { z } from 'zod';
+import { env } from '../config/env.js';
+
+// Structured Output Zod Schemas
+export const AINoteOutputSchema = z.object({
+  title: z.string().min(3),
+  content: z.string().min(20),
+  keyPoints: z.array(z.string()).default([]),
+  definitions: z
+    .array(
+      z.object({
+        term: z.string(),
+        explanation: z.string(),
+      })
+    )
+    .default([]),
+  formulas: z
+    .array(
+      z.object({
+        name: z.string(),
+        formula: z.string(),
+        context: z.string().optional(),
+      })
+    )
+    .default([]),
+  pageReferences: z.array(z.number().int()).default([]),
+});
+
+export type AINoteOutput = z.infer<typeof AINoteOutputSchema>;
+
+export const AISummaryOutputSchema = z.object({
+  title: z.string().min(3),
+  content: z.string().min(20),
+  keyTakeaways: z.array(z.string()).default([]),
+  pageReferences: z.array(z.number().int()).default([]),
+});
+
+export type AISummaryOutput = z.infer<typeof AISummaryOutputSchema>;
+
+export interface GenerationUsageResult {
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  estimatedCost: number; // in USD
+}
+
+export class AIProviderService {
+  private static client: OpenAI | null = null;
+
+  private static getClient(): OpenAI {
+    if (!this.client) {
+      this.client = new OpenAI({
+        apiKey: env.OPENAI_API_KEY || 'unconfigured_key',
+      });
+    }
+    return this.client;
+  }
+
+  /**
+   * Check if live OpenAI is available
+   */
+  public static isConfigured(): boolean {
+    const key = env.OPENAI_API_KEY?.trim();
+    return !!key && key !== 'your_openai_api_key_here' && key !== 'dummy_key_dev';
+  }
+
+  /**
+   * Calculate USD cost based on model token rates (GPT-4o-mini rates: $0.15/1M in, $0.60/1M out)
+   */
+  public static calculateCost(inputTokens: number, outputTokens: number): number {
+    const inputCost = (inputTokens / 1_000_000) * 0.15;
+    const outputCost = (outputTokens / 1_000_000) * 0.60;
+    return parseFloat((inputCost + outputCost).toFixed(6));
+  }
+
+  /**
+   * Generate Notes from extracted document page chunks
+   */
+  public static async generateNotes(params: {
+    documentTitle: string;
+    pages: Array<{ pageNumber: number; text: string }>;
+    noteType: 'short' | 'detailed' | 'chapter_wise' | 'key_points' | 'definitions';
+    targetExam?: string;
+    customFocus?: string;
+  }): Promise<{ output: AINoteOutput; usage: GenerationUsageResult }> {
+    const isMock = env.AI_MOCK_MODE;
+
+    if (!isMock && !this.isConfigured()) {
+      const err: any = new Error(
+        'OpenAI API key is not configured. Please set OPENAI_API_KEY in server/.env to enable live AI generation.'
+      );
+      err.statusCode = 503;
+      throw err;
+    }
+
+    if (isMock) {
+      return this.generateMockNotes(params);
+    }
+
+    const client = this.getClient();
+    const model = env.AI_MODEL || 'gpt-4o-mini';
+
+    const sourceTextWithPages = params.pages
+      .map((p) => `[PAGE ${p.pageNumber}]\n${p.text}`)
+      .join('\n\n')
+      .slice(0, env.AI_MAX_INPUT_TOKENS * 4); // chunk safety cap
+
+    const exam = (params.targetExam || 'Competitive Exams').toUpperCase();
+
+    const systemPrompt = `You are a high-level educational content developer creating revision notes for Indian competitive exam aspirants (${exam}).
+Generate structured study notes strictly grounded in the provided document pages.
+Source Document: "${params.documentTitle}"
+Requested Note Format: ${params.noteType}
+${params.customFocus ? `Special Focus: ${params.customFocus}` : ''}
+
+Strict Grounding Rules:
+1. ONLY use information explicitly stated in the source text. Do NOT invent outside facts.
+2. If certain facts are missing from the text, state that the source does not provide them.
+3. Include page references for every concept using the page numbers indicated in [PAGE N] headers.
+4. Output markdown format with clear hierarchical headings (##, ###) and bullet points.
+5. Extract definitions and formulas into the structured JSON arrays if present in the text.
+6. Return valid JSON adhering to the following schema:
+{
+  "title": "Clear concise title",
+  "content": "Full formatted markdown notes with headings and bullet points",
+  "keyPoints": ["Bullet 1 with citation", "Bullet 2 with citation"],
+  "definitions": [{"term": "term", "explanation": "definition"}],
+  "formulas": [{"name": "formula name", "formula": "formula string", "context": "usage"}],
+  "pageReferences": [1, 2]
+}`;
+
+    const response = await client.chat.completions.create({
+      model,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: `Source Text:\n\n${sourceTextWithPages}` },
+      ],
+      temperature: 0.2,
+      max_tokens: env.AI_MAX_OUTPUT_TOKENS,
+    });
+
+    const raw = response.choices[0]?.message?.content || '{}';
+    const parsed = JSON.parse(raw);
+    const validated = AINoteOutputSchema.parse(parsed);
+
+    const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
+    const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
+    const totalTokens = response.usage?.total_tokens || inputTokens + outputTokens;
+    const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+    return {
+      output: validated,
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        estimatedCost,
+      },
+    };
+  }
+
+  /**
+   * Generate Summary from extracted document page chunks
+   */
+  public static async generateSummary(params: {
+    documentTitle: string;
+    pages: Array<{ pageNumber: number; text: string }>;
+    summaryType: 'short' | 'detailed' | 'key_takeaways' | 'revision';
+    targetExam?: string;
+  }): Promise<{ output: AISummaryOutput; usage: GenerationUsageResult }> {
+    const isMock = env.AI_MOCK_MODE;
+
+    if (!isMock && !this.isConfigured()) {
+      const err: any = new Error(
+        'OpenAI API key is not configured. Please set OPENAI_API_KEY in server/.env to enable live AI generation.'
+      );
+      err.statusCode = 503;
+      throw err;
+    }
+
+    if (isMock) {
+      return this.generateMockSummary(params);
+    }
+
+    const client = this.getClient();
+    const model = env.AI_MODEL || 'gpt-4o-mini';
+
+    const sourceTextWithPages = params.pages
+      .map((p) => `[PAGE ${p.pageNumber}]\n${p.text}`)
+      .join('\n\n')
+      .slice(0, env.AI_MAX_INPUT_TOKENS * 4);
+
+    const exam = (params.targetExam || 'Competitive Exams').toUpperCase();
+
+    const systemPrompt = `You are a professional educational summarizer for Indian competitive examinations (${exam}).
+Produce a grounded summary for the source text.
+Source Document: "${params.documentTitle}"
+Summary Format: ${params.summaryType}
+
+Rules:
+1. Ground every statement exclusively on the uploaded text.
+2. List page numbers where concepts originate.
+3. Avoid editorializing or adding unsubstantiated claims.
+4. Output JSON adhering to this schema:
+{
+  "title": "Title of summary",
+  "content": "Paragraphs or bullet points summarizing the text",
+  "keyTakeaways": ["Key point 1", "Key point 2"],
+  "pageReferences": [1, 2]
+}`;
+
+    const response = await client.chat.completions.create({
+      model,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: `Source Text:\n\n${sourceTextWithPages}` },
+      ],
+      temperature: 0.2,
+      max_tokens: env.AI_MAX_OUTPUT_TOKENS,
+    });
+
+    const raw = response.choices[0]?.message?.content || '{}';
+    const parsed = JSON.parse(raw);
+    const validated = AISummaryOutputSchema.parse(parsed);
+
+    const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
+    const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
+    const totalTokens = response.usage?.total_tokens || inputTokens + outputTokens;
+    const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+    return {
+      output: validated,
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        estimatedCost,
+      },
+    };
+  }
+
+  /**
+   * Deterministic mock note generator for testing and offline development
+   */
+  public static generateMockNotes(params: {
+    documentTitle: string;
+    pages: Array<{ pageNumber: number; text: string }>;
+    noteType: string;
+    targetExam?: string;
+  }): { output: AINoteOutput; usage: GenerationUsageResult } {
+    const pageNumbers = params.pages.map((p) => p.pageNumber);
+    const pageRefs = pageNumbers.length > 0 ? pageNumbers : [1];
+
+    let contentMarkdown = '';
+    const keyPoints: string[] = [];
+    const definitions: Array<{ term: string; explanation: string }> = [];
+    const formulas: Array<{ name: string; formula: string; context?: string }> = [];
+
+    const examTitle = (params.targetExam || 'Competitive Exam').toUpperCase();
+
+    if (params.noteType === 'definitions') {
+      contentMarkdown = `## Important Definitions and Terminologies (${examTitle})\n\n` +
+        `This glossary is extracted from **${params.documentTitle}** (Pages ${pageRefs.join(', ')}).\n\n` +
+        `- **Fundamental Rights**: Legal entitlements guaranteed to all citizens under the Constitution.\n` +
+        `- **Sovereign Republic**: State where supreme power is held by the people and their elected representatives.\n` +
+        `- **Judicial Review**: Power of the judiciary to examine legislative acts and administrative actions.`;
+      definitions.push(
+        { term: 'Fundamental Rights', explanation: 'Basic rights guaranteed to citizens under constitutional law.' },
+        { term: 'Judicial Review', explanation: 'Judicial power to examine constitutionality of legislative enactments.' }
+      );
+      keyPoints.push('All definitions correspond directly to source text terminology on Pages ' + pageRefs.join(', '));
+    } else if (params.noteType === 'key_points') {
+      contentMarkdown = `## High-Yield Key Points: ${params.documentTitle}\n\n` +
+        `### Core Exam Takeaways:\n` +
+        `- Focus area identified on Page ${pageRefs[0]}: Constitutional Framework and State Governance.\n` +
+        `- Important Article provisions frequently tested in ${examTitle} tier-1 and tier-2 exams.\n` +
+        `- Direct correlations between legislative structure and citizen rights.\n\n` +
+        `> Note: Grounded in source document without external conjecture.`;
+      keyPoints.push(`Core constitutional framework identified on Page ${pageRefs[0]}`);
+      keyPoints.push(`Legislative-executive division outlined on Page ${pageRefs[pageRefs.length - 1]}`);
+    } else {
+      contentMarkdown = `## ${params.noteType === 'detailed' ? 'Comprehensive' : 'Concise'} Revision Notes\n\n` +
+        `### 1. Overview & Context\n` +
+        `Grounded study analysis for **${params.documentTitle}** referencing pages ${pageRefs.join(', ')}.\n\n` +
+        `### 2. Major Exam Concepts\n` +
+        `- **Core Framework**: Essential principles outlined across the source text.\n` +
+        `- **Syllabus Relevance**: Crucial revision material for upcoming ${examTitle} examinations.\n` +
+        `- **Key Observations**: Distinct provisions noted on pages ${pageRefs.join(', ')}.\n\n` +
+        `### 3. Summary Pointers\n` +
+        `1. Review definitions before mock tests.\n` +
+        `2. Correlate syllabus requirements with source citations.`;
+      keyPoints.push(`Key principles extracted from Page ${pageRefs[0]}`);
+      keyPoints.push(`Revision benchmarks for ${examTitle} syllabus`);
+      definitions.push({
+        term: 'Constitutional Supremacy',
+        explanation: 'The doctrine that the constitution is the supreme law of the land.',
+      });
+    }
+
+    const inputTokens = 850;
+    const outputTokens = 420;
+    const totalTokens = inputTokens + outputTokens;
+    const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+    return {
+      output: {
+        title: `${params.documentTitle} - ${params.noteType.replace('_', ' ').toUpperCase()} Notes`,
+        content: contentMarkdown,
+        keyPoints,
+        definitions,
+        formulas,
+        pageReferences: pageRefs,
+      },
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        estimatedCost,
+      },
+    };
+  }
+
+  /**
+   * Deterministic mock summary generator for testing and offline development
+   */
+  public static generateMockSummary(params: {
+    documentTitle: string;
+    pages: Array<{ pageNumber: number; text: string }>;
+    summaryType: string;
+    targetExam?: string;
+  }): { output: AISummaryOutput; usage: GenerationUsageResult } {
+    const pageNumbers = params.pages.map((p) => p.pageNumber);
+    const pageRefs = pageNumbers.length > 0 ? pageNumbers : [1];
+
+    const examTitle = (params.targetExam || 'Competitive Exam').toUpperCase();
+
+    const summaryContent =
+      `This summary provides a concise factual overview of "${params.documentTitle}" ` +
+      `across pages ${pageRefs.join(', ')}. The document covers vital subjects relevant for ` +
+      `${examTitle} aspirants, highlighting organizational frameworks, statutory guidelines, and core definitions. ` +
+      `All conclusions reflect the provided text directly without unsupported embellishments.`;
+
+    const keyTakeaways = [
+      `Primary governance and statutory principles detailed on Page ${pageRefs[0]}.`,
+      `Critical exam-oriented concepts highlighted across pages ${pageRefs.join(', ')}.`,
+      `Direct syllabus relevance for ${examTitle} prelims and mains preparation.`,
+    ];
+
+    const inputTokens = 650;
+    const outputTokens = 260;
+    const totalTokens = inputTokens + outputTokens;
+    const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+    return {
+      output: {
+        title: `Summary of ${params.documentTitle} (${params.summaryType.replace('_', ' ')})`,
+        content: summaryContent,
+        keyTakeaways,
+        pageReferences: pageRefs,
+      },
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        estimatedCost,
+      },
+    };
+  }
+}

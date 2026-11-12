@@ -1,9 +1,16 @@
 import mongoose, { Document as MongooseDocument, Schema } from 'mongoose';
 
-export type NoteType = 'detailed' | 'short' | 'chapter_wise' | 'formulas_and_definitions';
+export type NoteType =
+  | 'detailed'
+  | 'short'
+  | 'chapter_wise'
+  | 'key_points'
+  | 'definitions'
+  | 'formulas_and_definitions';
 
 export interface INote extends MongooseDocument {
-  userId: mongoose.Types.ObjectId;
+  studentId: mongoose.Types.ObjectId;
+  userId?: mongoose.Types.ObjectId;
   documentId?: mongoose.Types.ObjectId;
   title: string;
   noteType: NoteType;
@@ -11,30 +18,38 @@ export interface INote extends MongooseDocument {
   subjectCode?: string;
   topicCode?: string;
   language: 'en' | 'kn';
-  contentMarkdown: string;
+  content: string;
+  contentMarkdown: string; // alias
   keyPoints: string[];
   definitions: Array<{ term: string; explanation: string }>;
   formulas: Array<{ name: string; formula: string; context?: string }>;
-  sourcePageReferences: number[];
+  pageReferences: number[];
+  sourcePageReferences: number[]; // alias
   createdAt: Date;
   updatedAt: Date;
 }
 
 const noteSchema = new Schema<INote>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    studentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Student',
+      required: true,
+      index: true,
+      alias: 'userId',
+    },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
     title: { type: String, required: true, trim: true },
     noteType: {
       type: String,
-      enum: ['detailed', 'short', 'chapter_wise', 'formulas_and_definitions'],
+      enum: ['detailed', 'short', 'chapter_wise', 'key_points', 'definitions', 'formulas_and_definitions'],
       default: 'detailed',
     },
     examCode: { type: String, default: 'ssc', index: true },
     subjectCode: { type: String },
     topicCode: { type: String },
     language: { type: String, enum: ['en', 'kn'], default: 'en' },
-    contentMarkdown: { type: String, required: true },
+    content: { type: String, required: true, alias: 'contentMarkdown' },
     keyPoints: { type: [String], default: [] },
     definitions: [
       {
@@ -49,47 +64,67 @@ const noteSchema = new Schema<INote>(
         context: { type: String },
       },
     ],
-    sourcePageReferences: { type: [Number], default: [] },
+    pageReferences: { type: [Number], default: [], alias: 'sourcePageReferences' },
   },
   { timestamps: true }
 );
 
+noteSchema.index({ studentId: 1, createdAt: -1 });
+
 export const Note = mongoose.model<INote>('Note', noteSchema);
 
-export type SummaryType = 'chapter' | 'topic' | 'quick_revision';
+export type SummaryType =
+  | 'short'
+  | 'detailed'
+  | 'key_takeaways'
+  | 'revision'
+  | 'chapter'
+  | 'topic'
+  | 'quick_revision';
 
 export interface ISummary extends MongooseDocument {
-  userId: mongoose.Types.ObjectId;
+  studentId: mongoose.Types.ObjectId;
+  userId?: mongoose.Types.ObjectId;
   documentId?: mongoose.Types.ObjectId;
   title: string;
   summaryType: SummaryType;
   examCode: string;
   language: 'en' | 'kn';
-  summaryText: string;
+  content: string;
+  summaryText: string; // alias
   keyTakeaways: string[];
-  sourcePageReferences: number[];
+  pageReferences: number[];
+  sourcePageReferences: number[]; // alias
   createdAt: Date;
   updatedAt: Date;
 }
 
 const summarySchema = new Schema<ISummary>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    studentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Student',
+      required: true,
+      index: true,
+      alias: 'userId',
+    },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
     title: { type: String, required: true, trim: true },
     summaryType: {
       type: String,
-      enum: ['chapter', 'topic', 'quick_revision'],
-      default: 'topic',
+      enum: ['short', 'detailed', 'key_takeaways', 'revision', 'chapter', 'topic', 'quick_revision'],
+      default: 'short',
     },
     examCode: { type: String, default: 'ssc', index: true },
     language: { type: String, enum: ['en', 'kn'], default: 'en' },
-    summaryText: { type: String, required: true },
+    content: { type: String, required: true, alias: 'summaryText' },
     keyTakeaways: { type: [String], default: [] },
-    sourcePageReferences: { type: [Number], default: [] },
+    pageReferences: { type: [Number], default: [], alias: 'sourcePageReferences' },
   },
   { timestamps: true }
 );
+
+summarySchema.index({ studentId: 1, createdAt: -1 });
 
 export const Summary = mongoose.model<ISummary>('Summary', summarySchema);
 

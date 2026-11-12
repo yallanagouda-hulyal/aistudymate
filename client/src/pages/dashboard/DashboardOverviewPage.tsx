@@ -65,33 +65,10 @@ export const DashboardOverviewPage: React.FC = () => {
   const handleQuickAction = (actionKey: 'notes' | 'summaries' | 'quiz' | 'upload') => {
     switch (actionKey) {
       case 'notes':
-        setActiveModalAction({
-          title: 'AI Notes Maker',
-          phase: 'Phase 5',
-          description:
-            'Automatically extracts structured chapter notes, important definitions, formulas, and bullet points directly from your uploaded study PDFs.',
-          upcomingFeatures: [
-            'Short & detailed note formats',
-            'Syllabus-aligned key point extraction',
-            'Formulas and definitions table with source page references',
-            'Export to Markdown & PDF',
-          ],
-          routePath: '/dashboard/notes',
-        });
+        navigate('/dashboard/notes');
         break;
       case 'summaries':
-        setActiveModalAction({
-          title: 'AI Summarizer',
-          phase: 'Phase 5',
-          description:
-            'Generates rapid chapter summaries, topic overviews, and high-yield takeaway lists for last-minute revision before exams.',
-          upcomingFeatures: [
-            'Chapter and topic-level summaries',
-            'Key takeaway cards with source citations',
-            'Quick-revision points in English and Kannada',
-          ],
-          routePath: '/dashboard/summaries',
-        });
+        navigate('/dashboard/summaries');
         break;
       case 'quiz':
         setActiveModalAction({

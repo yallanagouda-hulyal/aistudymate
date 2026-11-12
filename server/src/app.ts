@@ -5,6 +5,7 @@ import healthRouter from './routes/health.routes.js';
 import authRouter from './routes/auth.routes.js';
 import studentRouter from './routes/student.routes.js';
 import documentRouter from './routes/document.routes.js';
+import aiRouter from './routes/ai.routes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { env } from './config/env.js';
 
@@ -30,6 +31,7 @@ export function createApp(): express.Application {
   app.use('/api/auth', authRouter);
   app.use('/api/student', studentRouter);
   app.use('/api/documents', documentRouter);
+  app.use('/api/ai', aiRouter);
 
   // Fallback 404 handler
   app.use('*', (req, res) => {

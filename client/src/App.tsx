@@ -13,6 +13,7 @@ import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { PublicOnlyRoute } from './components/auth/PublicOnlyRoute';
 import { DashboardLayout } from './components/dashboard/DashboardLayout';
 import { DashboardOverviewPage } from './pages/dashboard/DashboardOverviewPage';
+import { StudyLibraryPage } from './pages/dashboard/StudyLibraryPage';
 import { ProfileSettingsPage } from './pages/dashboard/ProfileSettingsPage';
 import { ComingSoonWorkspacePage } from './pages/dashboard/ComingSoonWorkspacePage';
 
@@ -75,7 +76,7 @@ const AppContent: React.FC = () => {
             <Route index element={<DashboardOverviewPage />} />
 
             {/* Workspace Modules */}
-            <Route path="library" element={<ComingSoonWorkspacePage moduleKey="library" />} />
+            <Route path="library" element={<StudyLibraryPage />} />
             <Route path="notes" element={<ComingSoonWorkspacePage moduleKey="notes" />} />
             <Route path="summaries" element={<ComingSoonWorkspacePage moduleKey="summaries" />} />
             <Route path="quizzes" element={<ComingSoonWorkspacePage moduleKey="quizzes" />} />

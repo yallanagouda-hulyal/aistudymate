@@ -24,7 +24,7 @@ export class StudentController {
         quizAttemptsCount,
         completedAttempts,
       ] = await Promise.all([
-        DocumentModel.countDocuments({ userId: studentId }),
+        DocumentModel.countDocuments({ $or: [{ studentId }, { userId: studentId }] }),
         Note.countDocuments({ userId: studentId }),
         Summary.countDocuments({ userId: studentId }),
         StudyPack.countDocuments({ userId: studentId }),
@@ -87,6 +87,24 @@ export class StudentController {
           title: `Generated AI Note: ${note.title}`,
           timestamp: note.createdAt,
           details: `Type: ${note.noteType}`,
+        });
+      }
+
+      // Add recent documents if any
+      const recentDocs = await DocumentModel.find({
+        $or: [{ studentId }, { userId: studentId }],
+      })
+        .select('originalFileName createdAt pageCount')
+        .sort({ createdAt: -1 })
+        .limit(3);
+
+      for (const doc of recentDocs) {
+        recentActivities.push({
+          id: doc._id.toString(),
+          type: 'document_uploaded',
+          title: `Uploaded Material: ${doc.originalFileName}`,
+          timestamp: doc.createdAt,
+          details: `${doc.pageCount} ${doc.pageCount === 1 ? 'page' : 'pages'} extracted and ready`,
         });
       }
 

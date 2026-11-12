@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import healthRouter from './routes/health.routes.js';
 import authRouter from './routes/auth.routes.js';
 import studentRouter from './routes/student.routes.js';
+import documentRouter from './routes/document.routes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { env } from './config/env.js';
 
@@ -28,6 +29,7 @@ export function createApp(): express.Application {
   app.use('/api', healthRouter);
   app.use('/api/auth', authRouter);
   app.use('/api/student', studentRouter);
+  app.use('/api/documents', documentRouter);
 
   // Fallback 404 handler
   app.use('*', (req, res) => {

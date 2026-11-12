@@ -1,116 +1,110 @@
 import mongoose, { Document as MongooseDocument, Schema } from 'mongoose';
 
-export type DocumentSource = 'student_upload' | 'platform_library';
-export type DocumentStatus = 'pending' | 'processing' | 'ready' | 'failed';
+export type ProcessingStatus = 'pending' | 'processing' | 'ready' | 'failed';
+
+export interface IPageMetadata {
+  pageNumber: number;
+  wordCount: number;
+  charCount: number;
+  previewText: string;
+}
 
 export interface IDocument extends MongooseDocument {
-  userId?: mongoose.Types.ObjectId; // null if platform_library
-  sourceType: DocumentSource;
-  title: string;
+  studentId: mongoose.Types.ObjectId;
+  userId?: mongoose.Types.ObjectId; // alias for backward compatibility
   originalFileName: string;
-  storagePath: string;
-  fileSizeBytes: number;
-  mimeType: string;
+  storedFileName: string;
+  storagePath: string; // server-side private path
+  fileSize: number; // in bytes
   pageCount: number;
-  extractedTextLength: number;
-  contentHash: string; // SHA-256 to detect duplicate uploads
-  status: DocumentStatus;
+  extractedText: string; // full selectable extracted text
+  pageMetadata: IPageMetadata[];
+  mimeType: string;
+  processingStatus: ProcessingStatus;
+  contentHash: string; // SHA-256 for integrity and deduplication
   errorMessage?: string;
-  examCode?: string;
-  subjectCode?: string;
-  topicCode?: string;
-  language: 'en' | 'kn' | 'bilingual';
-  isApprovedPlatformMaterial: boolean; // only true if reviewed and published by admins
   createdAt: Date;
   updatedAt: Date;
 }
 
+const pageMetadataSchema = new Schema<IPageMetadata>(
+  {
+    pageNumber: { type: Number, required: true },
+    wordCount: { type: Number, default: 0 },
+    charCount: { type: Number, default: 0 },
+    previewText: { type: String, default: '' },
+  },
+  { _id: false }
+);
+
 const documentSchema = new Schema<IDocument>(
   {
-    userId: {
+    studentId: {
       type: Schema.Types.ObjectId,
-      ref: 'User',
-      index: true,
-    },
-    sourceType: {
-      type: String,
-      enum: ['student_upload', 'platform_library'],
-      default: 'student_upload',
-      index: true,
-    },
-    title: {
-      type: String,
+      ref: 'Student',
       required: true,
-      trim: true,
+      index: true,
+      alias: 'userId',
     },
     originalFileName: {
       type: String,
       required: true,
+      trim: true,
+    },
+    storedFileName: {
+      type: String,
+      required: true,
+      unique: true,
     },
     storagePath: {
       type: String,
       required: true,
     },
-    fileSizeBytes: {
+    fileSize: {
       type: Number,
       required: true,
-    },
-    mimeType: {
-      type: String,
-      default: 'application/pdf',
     },
     pageCount: {
       type: Number,
       default: 0,
     },
-    extractedTextLength: {
-      type: Number,
-      default: 0,
+    extractedText: {
+      type: String,
+      default: '',
+    },
+    pageMetadata: {
+      type: [pageMetadataSchema],
+      default: [],
+    },
+    mimeType: {
+      type: String,
+      default: 'application/pdf',
+    },
+    processingStatus: {
+      type: String,
+      enum: ['pending', 'processing', 'ready', 'failed'],
+      default: 'ready',
+      index: true,
     },
     contentHash: {
       type: String,
       required: true,
       index: true,
     },
-    status: {
-      type: String,
-      enum: ['pending', 'processing', 'ready', 'failed'],
-      default: 'pending',
-      index: true,
-    },
     errorMessage: {
       type: String,
     },
-    examCode: {
-      type: String,
-      index: true,
-    },
-    subjectCode: {
-      type: String,
-      index: true,
-    },
-    topicCode: {
-      type: String,
-      index: true,
-    },
-    language: {
-      type: String,
-      enum: ['en', 'kn', 'bilingual'],
-      default: 'en',
-    },
-    isApprovedPlatformMaterial: {
-      type: Boolean,
-      default: false,
-      index: true,
-    },
   },
-  { timestamps: true }
+  {
+    timestamps: true,
+  }
 );
 
-documentSchema.index({ userId: 1, createdAt: -1 });
+documentSchema.index({ studentId: 1, createdAt: -1 });
 
 export const DocumentModel = mongoose.model<IDocument>('Document', documentSchema);
 
+// Retain DocumentPage model for page-level AI chunk queries
 export interface IDocumentPage extends MongooseDocument {
   documentId: mongoose.Types.ObjectId;
   pageNumber: number;

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { 
   Sparkles, 
   Clock, 
@@ -25,6 +25,7 @@ import { useLanguage } from '../../context/LanguageContext';
 export const DashboardOverviewPage: React.FC = () => {
   const { student: authStudent } = useAuth();
   const { language } = useLanguage();
+  const navigate = useNavigate();
   const [dashboardData, setDashboardData] = useState<DashboardOverviewData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -108,18 +109,7 @@ export const DashboardOverviewPage: React.FC = () => {
         });
         break;
       case 'upload':
-        setActiveModalAction({
-          title: 'Study Material & PDF Ingestion',
-          phase: 'Phase 4',
-          description:
-            'Allows you to upload your personal textbook PDFs (up to 5 MB / 25 pages) and organize them into your private learning vault.',
-          upcomingFeatures: [
-            'Secure private PDF storage',
-            'Text-selectable extraction without OCR delay',
-            'Reusable page chunking across all AI modules',
-          ],
-          routePath: '/dashboard/library',
-        });
+        navigate('/dashboard/library');
         break;
     }
   };

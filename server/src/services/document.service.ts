@@ -1,73 +1,135 @@
 import crypto from 'crypto';
 import fs from 'fs/promises';
+import path from 'path';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
-// @ts-ignore - Handle CJS/ESM interop for pdf-parse with NodeNext
-import pdfParseFn from 'pdf-parse';
-import { DocumentModel, DocumentPage, IDocument } from '../models/Document.js';
+// @ts-ignore - Handle CJS/ESM interop for pdf-parse v2 with NodeNext
+import * as pdfParseModule from 'pdf-parse';
+import { DocumentModel, DocumentPage, IDocument, IPageMetadata } from '../models/Document.js';
 import { env } from '../config/env.js';
 
-// Helper to reliably invoke pdf-parse across CJS/ESM bundles
-async function parsePdf(buffer: Buffer): Promise<{ numpages: number; text: string }> {
-  const fn: any = typeof pdfParseFn === 'function' ? pdfParseFn : (pdfParseFn as any).default;
-  return fn(buffer);
+export interface ParsedPdfResult {
+  numpages: number;
+  text: string;
+  pages: Array<{ text: string; num: number }>;
+}
+
+// Helper to reliably invoke pdf-parse across v1 and v2 CJS/ESM bundles
+async function parsePdf(buffer: Buffer): Promise<ParsedPdfResult> {
+  const mod: any = pdfParseModule;
+  const PDFParse = mod.PDFParse || mod.default?.PDFParse;
+
+  if (typeof PDFParse === 'function' && PDFParse.prototype?.getText) {
+    const parser = new PDFParse({ data: buffer });
+    try {
+      const result = await parser.getText();
+      const numpages = result.total || (result.pages ? result.pages.length : 1);
+      return {
+        numpages,
+        text: result.text || '',
+        pages: result.pages || [],
+      };
+    } finally {
+      await parser.destroy?.().catch(() => {});
+    }
+  }
+
+  // Fallback for function-based pdf-parse versions
+  const fn: any = typeof mod === 'function' ? mod : mod.default;
+  if (typeof fn === 'function') {
+    const legacyResult = await fn(buffer);
+    return {
+      numpages: legacyResult.numpages,
+      text: legacyResult.text || '',
+      pages: [],
+    };
+  }
+
+  throw new Error('PDF parsing engine could not be initialized.');
 }
 
 export interface DocumentValidationResult {
   isValid: boolean;
   errorMessage?: string;
+  statusCode?: number;
   pageCount: number;
-  extractedTextLength: number;
+  extractedText: string;
+  extractedPages?: string[];
   contentHash: string;
 }
 
 export class DocumentProcessingService {
+  public static getStorageDirectory(): string {
+    return path.resolve(process.cwd(), 'uploads', 'documents');
+  }
+
   /**
-   * Validate a PDF file buffer against platform rules:
-   * 1. Max file size: 5 MB
-   * 2. Max page count: 25 pages
-   * 3. Must contain text-selectable content (reject scanned/image-only PDFs)
+   * Validate PDF buffer against platform requirements:
+   * 1. Magic number check: must start with '%PDF-'
+   * 2. Size limit: max 5 MB
+   * 3. Page count: max 25 pages
+   * 4. Corrupted / Password-protected checks
+   * 5. Text-selectable check: reject scanned / image-only PDFs
    */
-  public static async validatePdfBuffer(
-    buffer: Buffer
-  ): Promise<DocumentValidationResult> {
+  public static async validatePdfBuffer(buffer: Buffer): Promise<DocumentValidationResult> {
     const maxBytes = env.MAX_PDF_FILE_SIZE_MB * 1024 * 1024;
 
+    // 1. File size check
     if (buffer.length > maxBytes) {
       return {
         isValid: false,
-        errorMessage: `PDF file exceeds the maximum limit of ${env.MAX_PDF_FILE_SIZE_MB} MB.`,
+        errorMessage: `PDF file exceeds the maximum allowed size of ${env.MAX_PDF_FILE_SIZE_MB} MB.`,
+        statusCode: 400,
         pageCount: 0,
-        extractedTextLength: 0,
+        extractedText: '',
+        contentHash: '',
+      };
+    }
+
+    // 2. Magic number verification (First 5 bytes must be '%PDF-')
+    const header = buffer.toString('utf8', 0, 5);
+    if (!header.startsWith('%PDF-')) {
+      return {
+        isValid: false,
+        errorMessage: 'Invalid file format. The uploaded file is not a valid PDF document.',
+        statusCode: 400,
+        pageCount: 0,
+        extractedText: '',
         contentHash: '',
       };
     }
 
     const contentHash = crypto.createHash('sha256').update(buffer).digest('hex');
 
+    // 3. Parse and extract PDF text
     try {
       const parsed = await parsePdf(buffer);
       const pageCount = parsed.numpages;
       const rawText = parsed.text || '';
       const textLength = rawText.trim().length;
 
+      // 4. Max page count check
       if (pageCount > env.MAX_PDF_PAGES) {
         return {
           isValid: false,
           errorMessage: `PDF exceeds the maximum limit of ${env.MAX_PDF_PAGES} pages (uploaded file has ${pageCount} pages).`,
+          statusCode: 400,
           pageCount,
-          extractedTextLength: textLength,
+          extractedText: rawText,
           contentHash,
         };
       }
 
-      // Check for scanned / image-only PDFs (average less than 25 characters per page is likely scanned/empty)
-      if (textLength < 50 || (textLength / Math.max(1, pageCount)) < 20) {
+      // 5. Scanned / image-only check
+      // Reject if less than 50 total characters or less than 20 characters per page average
+      const avgCharsPerPage = textLength / Math.max(1, pageCount);
+      if (textLength < 50 || avgCharsPerPage < 20) {
         return {
           isValid: false,
           errorMessage:
             'This PDF appears to be a scanned image or contains no selectable text. Please upload a clear text-selectable PDF.',
+          statusCode: 422,
           pageCount,
-          extractedTextLength: textLength,
+          extractedText: rawText,
           contentHash,
         };
       }
@@ -75,43 +137,67 @@ export class DocumentProcessingService {
       return {
         isValid: true,
         pageCount,
-        extractedTextLength: textLength,
+        extractedText: rawText,
+        extractedPages: parsed.pages?.map((p) => p.text) || [],
         contentHash,
       };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Unknown PDF parsing error';
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      const errName = (err as any)?.name || '';
+
+      // Check for password protection
+      if (
+        errName === 'PasswordException' ||
+        msg.includes('password') ||
+        msg.includes('encrypt') ||
+        msg.includes('security') ||
+        msg.includes('bad decrypt')
+      ) {
+        return {
+          isValid: false,
+          errorMessage:
+            'This PDF is password-protected. Please remove the password protection before uploading.',
+          statusCode: 422,
+          pageCount: 0,
+          extractedText: '',
+          contentHash,
+        };
+      }
+
+      // General corrupted / invalid PDF
       return {
         isValid: false,
-        errorMessage: `Unable to read PDF file format: ${msg}. Please ensure the file is not corrupted or password-protected.`,
+        errorMessage:
+          'Unable to process the PDF document. The file appears to be corrupted, damaged, or unreadable.',
+        statusCode: 400,
         pageCount: 0,
-        extractedTextLength: 0,
+        extractedText: '',
         contentHash,
       };
     }
   }
 
   /**
-   * Single-source ingestion: Processes and stores an uploaded document once.
-   * Chunks into DocumentPages for reuse by Notes, Summaries, Quizzes, Flashcards, and Tutor.
+   * Process, extract, store and record uploaded student document
    */
-  public static async ingestStudentDocument(params: {
-    userId: string;
-    filePath: string;
+  public static async processAndStoreDocument(params: {
+    studentId: string;
     originalFileName: string;
-    title: string;
-    examCode?: string;
-    language?: 'en' | 'kn' | 'bilingual';
+    buffer: Buffer;
   }): Promise<IDocument> {
-    const fileBuffer = await fs.readFile(params.filePath);
-    const validation = await this.validatePdfBuffer(fileBuffer);
+    const { studentId, originalFileName, buffer } = params;
 
+    // Validate buffer
+    const validation = await this.validatePdfBuffer(buffer);
     if (!validation.isValid) {
-      throw new Error(validation.errorMessage || 'Invalid PDF document');
+      const error: any = new Error(validation.errorMessage || 'Invalid PDF');
+      error.statusCode = validation.statusCode || 400;
+      throw error;
     }
 
-    // Check if duplicate document already exists for this user
+    // Check for duplicate document already uploaded by this student
     const existing = await DocumentModel.findOne({
-      userId: params.userId,
+      studentId,
       contentHash: validation.contentHash,
     });
 
@@ -119,38 +205,58 @@ export class DocumentProcessingService {
       return existing;
     }
 
-    // Parse document content
-    const parsed = await parsePdf(fileBuffer);
-    const rawFullText = parsed.text;
+    // Ensure storage directory exists
+    const storageDir = this.getStorageDirectory();
+    await fs.mkdir(storageDir, { recursive: true });
 
-    // Create primary document record
-    const doc = await DocumentModel.create({
-      userId: params.userId,
-      sourceType: 'student_upload',
-      title: params.title || params.originalFileName.replace(/\.pdf$/i, ''),
-      originalFileName: params.originalFileName,
-      storagePath: params.filePath,
-      fileSizeBytes: fileBuffer.length,
-      mimeType: 'application/pdf',
-      pageCount: validation.pageCount,
-      extractedTextLength: validation.extractedTextLength,
-      contentHash: validation.contentHash,
-      status: 'ready',
-      examCode: params.examCode || 'ssc',
-      language: params.language || 'en',
-      isApprovedPlatformMaterial: false,
+    // Generate safe unique filename
+    const uniqueId = crypto.randomUUID();
+    const sanitizedName = originalFileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const storedFileName = `doc_${uniqueId}_${sanitizedName}`;
+    const storagePath = path.join(storageDir, storedFileName);
+
+    // Save physical file privately
+    await fs.writeFile(storagePath, buffer);
+
+    // Segment text into page metadata
+    const pages =
+      validation.extractedPages && validation.extractedPages.length === validation.pageCount
+        ? validation.extractedPages
+        : this.splitIntoPages(validation.extractedText, validation.pageCount);
+    const pageMetadata: IPageMetadata[] = pages.map((pageText, idx) => {
+      const cleaned = pageText.replace(/\s+/g, ' ').trim();
+      const words = cleaned ? cleaned.split(' ').length : 0;
+      const preview = cleaned.substring(0, 150) + (cleaned.length > 150 ? '...' : '');
+      return {
+        pageNumber: idx + 1,
+        wordCount: words,
+        charCount: cleaned.length,
+        previewText: preview,
+      };
     });
 
-    // Chunk and create page records (splitting text approximately or by page markers)
-    // Note: pdf-parse provides full text; we split cleanly into logical page chunks
-    const pages = this.splitIntoPages(rawFullText, validation.pageCount);
+    // Create MongoDB document record
+    const document = await DocumentModel.create({
+      studentId,
+      originalFileName,
+      storedFileName,
+      storagePath,
+      fileSize: buffer.length,
+      pageCount: validation.pageCount,
+      extractedText: validation.extractedText,
+      pageMetadata,
+      mimeType: 'application/pdf',
+      processingStatus: 'ready',
+      contentHash: validation.contentHash,
+    });
 
-    const pageDocs = pages.map((pageText, index) => {
+    // Create DocumentPage records for AI chunking in later phases
+    const pageDocs = pages.map((pageText, idx) => {
       const cleaned = pageText.replace(/\s+/g, ' ').trim();
       const words = cleaned ? cleaned.split(' ').length : 0;
       return {
-        documentId: doc._id,
-        pageNumber: index + 1,
+        documentId: document._id,
+        pageNumber: idx + 1,
         rawText: pageText,
         cleanedText: cleaned,
         wordCount: words,
@@ -162,24 +268,22 @@ export class DocumentProcessingService {
       await DocumentPage.insertMany(pageDocs);
     }
 
-    return doc;
+    return document;
   }
 
   /**
-   * Helper to segment full text across detected page boundaries
+   * Split full text into page chunks
    */
   private static splitIntoPages(fullText: string, pageCount: number): string[] {
     if (pageCount <= 1) {
       return [fullText];
     }
 
-    // Check for form feed or standard page markers
     const formFeedSplit = fullText.split(/\f/);
     if (formFeedSplit.length === pageCount) {
       return formFeedSplit;
     }
 
-    // Fallback: divide proportionally by length
     const totalLength = fullText.length;
     const chunkSize = Math.ceil(totalLength / pageCount);
     const pages: string[] = [];
@@ -194,7 +298,35 @@ export class DocumentProcessingService {
   }
 
   /**
-   * Retrieve extracted pages for a document to supply to any AI generation module
+   * Delete document from MongoDB and remove physical file from disk
+   */
+  public static async deleteDocument(documentId: string, studentId: string): Promise<boolean> {
+    const doc = await DocumentModel.findOne({ _id: documentId, studentId });
+    if (!doc) {
+      return false;
+    }
+
+    // 1. Remove physical file
+    try {
+      if (doc.storagePath) {
+        await fs.unlink(doc.storagePath);
+      }
+    } catch (err: unknown) {
+      // If file is already gone, continue deleting DB record
+      console.warn(`File ${doc.storagePath} could not be deleted from disk:`, err);
+    }
+
+    // 2. Delete DocumentPages
+    await DocumentPage.deleteMany({ documentId: doc._id });
+
+    // 3. Delete Document record
+    await DocumentModel.deleteOne({ _id: doc._id });
+
+    return true;
+  }
+
+  /**
+   * Retrieve extracted pages for future AI modules
    */
   public static async getDocumentContentForAI(
     documentId: string,

@@ -599,11 +599,13 @@ async function runAIPhase6Tests() {
     // Test 15: Verify missing API configuration produces helpful error
     // -------------------------------------------------------------
     {
-      // Temporarily disable mock mode and clear API key
+      // Temporarily disable mock mode and clear API keys
       const oldMock = env.AI_MOCK_MODE;
       const oldKey = env.OPENAI_API_KEY;
+      const oldGemini = env.GEMINI_API_KEY;
       (env as any).AI_MOCK_MODE = false;
       (env as any).OPENAI_API_KEY = '';
+      (env as any).GEMINI_API_KEY = '';
 
       let caughtError = false;
       let errorMsg = '';
@@ -622,8 +624,9 @@ async function runAIPhase6Tests() {
       // Restore
       (env as any).AI_MOCK_MODE = oldMock;
       (env as any).OPENAI_API_KEY = oldKey;
+      (env as any).GEMINI_API_KEY = oldGemini;
 
-      const passed = caughtError && errorMsg.includes('OpenAI API key is not configured');
+      const passed = caughtError && errorMsg.includes('API key is not configured');
 
       results.push({
         scenario: '15. Verify missing API configuration produces helpful error without crashing',

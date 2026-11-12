@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 
@@ -46,27 +47,41 @@ export interface GenerationUsageResult {
 }
 
 export class AIProviderService {
-  private static client: OpenAI | null = null;
+  private static openAIClient: OpenAI | null = null;
+  private static geminiClient: GoogleGenAI | null = null;
 
-  private static getClient(): OpenAI {
-    if (!this.client) {
-      this.client = new OpenAI({
+  private static getOpenAIClient(): OpenAI {
+    if (!this.openAIClient) {
+      this.openAIClient = new OpenAI({
         apiKey: env.OPENAI_API_KEY || 'unconfigured_key',
       });
     }
-    return this.client;
+    return this.openAIClient;
+  }
+
+  private static getGeminiClient(): GoogleGenAI {
+    if (!this.geminiClient) {
+      this.geminiClient = new GoogleGenAI({
+        apiKey: env.GEMINI_API_KEY || 'unconfigured_key',
+      });
+    }
+    return this.geminiClient;
   }
 
   /**
-   * Check if live OpenAI is available
+   * Check if configured AI provider credentials are valid
    */
   public static isConfigured(): boolean {
+    if (env.AI_PROVIDER === 'gemini') {
+      const key = env.GEMINI_API_KEY?.trim();
+      return !!key && key !== 'your_gemini_api_key_here';
+    }
     const key = env.OPENAI_API_KEY?.trim();
     return !!key && key !== 'your_openai_api_key_here' && key !== 'dummy_key_dev';
   }
 
   /**
-   * Calculate USD cost based on model token rates (GPT-4o-mini rates: $0.15/1M in, $0.60/1M out)
+   * Calculate USD cost based on token rates ($0.15/1M in, $0.60/1M out)
    */
   public static calculateCost(inputTokens: number, outputTokens: number): number {
     const inputCost = (inputTokens / 1_000_000) * 0.15;
@@ -87,8 +102,10 @@ export class AIProviderService {
     const isMock = env.AI_MOCK_MODE;
 
     if (!isMock && !this.isConfigured()) {
+      const providerName = env.AI_PROVIDER === 'gemini' ? 'Gemini' : 'OpenAI';
+      const keyName = env.AI_PROVIDER === 'gemini' ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY';
       const err: any = new Error(
-        'OpenAI API key is not configured. Please set OPENAI_API_KEY in server/.env to enable live AI generation.'
+        `${providerName} API key is not configured. Please set ${keyName} in server/.env to enable live AI generation.`
       );
       err.statusCode = 503;
       throw err;
@@ -98,13 +115,10 @@ export class AIProviderService {
       return this.generateMockNotes(params);
     }
 
-    const client = this.getClient();
-    const model = env.AI_MODEL || 'gpt-4o-mini';
-
     const sourceTextWithPages = params.pages
       .map((p) => `[PAGE ${p.pageNumber}]\n${p.text}`)
       .join('\n\n')
-      .slice(0, env.AI_MAX_INPUT_TOKENS * 4); // chunk safety cap
+      .slice(0, env.AI_MAX_INPUT_TOKENS * 4);
 
     const exam = (params.targetExam || 'Competitive Exams').toUpperCase();
 
@@ -130,35 +144,64 @@ Strict Grounding Rules:
   "pageReferences": [1, 2]
 }`;
 
-    const response = await client.chat.completions.create({
-      model,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: `Source Text:\n\n${sourceTextWithPages}` },
-      ],
-      temperature: 0.2,
-      max_tokens: env.AI_MAX_OUTPUT_TOKENS,
-    });
+    if (env.AI_PROVIDER === 'gemini') {
+      const ai = this.getGeminiClient();
+      const model = env.AI_MODEL || 'gemini-3.5-flash';
 
-    const raw = response.choices[0]?.message?.content || '{}';
-    const parsed = JSON.parse(raw);
-    const validated = AINoteOutputSchema.parse(parsed);
+      const response = await ai.models.generateContent({
+        model,
+        contents: `${systemPrompt}\n\nSource Text:\n\n${sourceTextWithPages}`,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.2,
+          maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS,
+        },
+      });
 
-    const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
-    const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
-    const totalTokens = response.usage?.total_tokens || inputTokens + outputTokens;
-    const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+      const raw = response.text || '{}';
+      const parsed = JSON.parse(raw);
+      const validated = AINoteOutputSchema.parse(parsed);
 
-    return {
-      output: validated,
-      usage: {
-        inputTokens,
-        outputTokens,
-        totalTokens,
-        estimatedCost,
-      },
-    };
+      const inputTokens =
+        response.usageMetadata?.promptTokenCount || Math.round(sourceTextWithPages.length / 4);
+      const outputTokens =
+        response.usageMetadata?.candidatesTokenCount || Math.round(raw.length / 4);
+      const totalTokens = response.usageMetadata?.totalTokenCount || inputTokens + outputTokens;
+      const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+      return {
+        output: validated,
+        usage: { inputTokens, outputTokens, totalTokens, estimatedCost },
+      };
+    } else {
+      const client = this.getOpenAIClient();
+      const model = env.AI_MODEL || 'gpt-4o-mini';
+
+      const response = await client.chat.completions.create({
+        model,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: `Source Text:\n\n${sourceTextWithPages}` },
+        ],
+        temperature: 0.2,
+        max_tokens: env.AI_MAX_OUTPUT_TOKENS,
+      });
+
+      const raw = response.choices[0]?.message?.content || '{}';
+      const parsed = JSON.parse(raw);
+      const validated = AINoteOutputSchema.parse(parsed);
+
+      const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
+      const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
+      const totalTokens = response.usage?.total_tokens || inputTokens + outputTokens;
+      const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+      return {
+        output: validated,
+        usage: { inputTokens, outputTokens, totalTokens, estimatedCost },
+      };
+    }
   }
 
   /**
@@ -173,8 +216,10 @@ Strict Grounding Rules:
     const isMock = env.AI_MOCK_MODE;
 
     if (!isMock && !this.isConfigured()) {
+      const providerName = env.AI_PROVIDER === 'gemini' ? 'Gemini' : 'OpenAI';
+      const keyName = env.AI_PROVIDER === 'gemini' ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY';
       const err: any = new Error(
-        'OpenAI API key is not configured. Please set OPENAI_API_KEY in server/.env to enable live AI generation.'
+        `${providerName} API key is not configured. Please set ${keyName} in server/.env to enable live AI generation.`
       );
       err.statusCode = 503;
       throw err;
@@ -183,9 +228,6 @@ Strict Grounding Rules:
     if (isMock) {
       return this.generateMockSummary(params);
     }
-
-    const client = this.getClient();
-    const model = env.AI_MODEL || 'gpt-4o-mini';
 
     const sourceTextWithPages = params.pages
       .map((p) => `[PAGE ${p.pageNumber}]\n${p.text}`)
@@ -211,35 +253,64 @@ Rules:
   "pageReferences": [1, 2]
 }`;
 
-    const response = await client.chat.completions.create({
-      model,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        { role: 'user', content: `Source Text:\n\n${sourceTextWithPages}` },
-      ],
-      temperature: 0.2,
-      max_tokens: env.AI_MAX_OUTPUT_TOKENS,
-    });
+    if (env.AI_PROVIDER === 'gemini') {
+      const ai = this.getGeminiClient();
+      const model = env.AI_MODEL || 'gemini-3.5-flash';
 
-    const raw = response.choices[0]?.message?.content || '{}';
-    const parsed = JSON.parse(raw);
-    const validated = AISummaryOutputSchema.parse(parsed);
+      const response = await ai.models.generateContent({
+        model,
+        contents: `${systemPrompt}\n\nSource Text:\n\n${sourceTextWithPages}`,
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.2,
+          maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS,
+        },
+      });
 
-    const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
-    const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
-    const totalTokens = response.usage?.total_tokens || inputTokens + outputTokens;
-    const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+      const raw = response.text || '{}';
+      const parsed = JSON.parse(raw);
+      const validated = AISummaryOutputSchema.parse(parsed);
 
-    return {
-      output: validated,
-      usage: {
-        inputTokens,
-        outputTokens,
-        totalTokens,
-        estimatedCost,
-      },
-    };
+      const inputTokens =
+        response.usageMetadata?.promptTokenCount || Math.round(sourceTextWithPages.length / 4);
+      const outputTokens =
+        response.usageMetadata?.candidatesTokenCount || Math.round(raw.length / 4);
+      const totalTokens = response.usageMetadata?.totalTokenCount || inputTokens + outputTokens;
+      const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+      return {
+        output: validated,
+        usage: { inputTokens, outputTokens, totalTokens, estimatedCost },
+      };
+    } else {
+      const client = this.getOpenAIClient();
+      const model = env.AI_MODEL || 'gpt-4o-mini';
+
+      const response = await client.chat.completions.create({
+        model,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: `Source Text:\n\n${sourceTextWithPages}` },
+        ],
+        temperature: 0.2,
+        max_tokens: env.AI_MAX_OUTPUT_TOKENS,
+      });
+
+      const raw = response.choices[0]?.message?.content || '{}';
+      const parsed = JSON.parse(raw);
+      const validated = AISummaryOutputSchema.parse(parsed);
+
+      const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
+      const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
+      const totalTokens = response.usage?.total_tokens || inputTokens + outputTokens;
+      const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+      return {
+        output: validated,
+        usage: { inputTokens, outputTokens, totalTokens, estimatedCost },
+      };
+    }
   }
 
   /**

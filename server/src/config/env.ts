@@ -2,8 +2,9 @@ import dotenv from 'dotenv';
 import path from 'path';
 import { z } from 'zod';
 
-// Load environment variables
+// Load environment variables (supports running from root or server dir)
 dotenv.config();
+dotenv.config({ path: path.resolve(process.cwd(), 'server', '.env') });
 
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -13,8 +14,10 @@ const envSchema = z.object({
   JWT_SECRET: z.string().default('ai_studymate_default_jwt_secret_change_in_production'),
   JWT_EXPIRES_IN: z.string().default('7d'),
   COOKIE_SECRET: z.string().default('ai_studymate_default_cookie_secret_change_in_prod'),
+  AI_PROVIDER: z.enum(['gemini', 'openai']).default('gemini'),
+  GEMINI_API_KEY: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
-  AI_MODEL: z.string().default('gpt-4o-mini'),
+  AI_MODEL: z.string().default('gemini-3.5-flash'),
   DAILY_AI_JOB_LIMIT: z.string().default('15').transform((val) => parseInt(val, 10)),
   AI_MAX_INPUT_TOKENS: z.string().default('8000').transform((val) => parseInt(val, 10)),
   AI_MAX_OUTPUT_TOKENS: z.string().default('2500').transform((val) => parseInt(val, 10)),

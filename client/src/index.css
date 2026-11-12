@@ -3,7 +3,26 @@
 @tailwind utilities;
 
 @layer base {
-  body {
-    @apply bg-surface-bg text-slate-800;
+  html {
+    scroll-behavior: smooth;
   }
+  body {
+    @apply bg-surface-bg text-darkText font-sans antialiased;
+    color: #17133A;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #F8F7FC;
+}
+::-webkit-scrollbar-thumb {
+  background: #DDD6FE;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #A78BFA;
 }

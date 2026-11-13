@@ -135,6 +135,17 @@ export const AINotesPage: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Notes generation error:', err);
+      if (err?.name === 'AIJobTimeoutError' || err?.message?.includes('timed out')) {
+        try {
+          const freshNotes = await aiApi.listNotes(selectedDocId);
+          if (freshNotes.length > 0) {
+            setNotes(freshNotes);
+            setActiveNote(freshNotes[0]);
+            setGenerationError(null);
+            return;
+          }
+        } catch {}
+      }
       const msg =
         err?.response?.data?.error?.message ||
         err?.message ||

@@ -320,6 +320,18 @@ export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
       }
     } catch (err: any) {
       console.error('Notes generation error:', err);
+      if (err?.name === 'AIJobTimeoutError' || err?.message?.includes('timed out')) {
+        try {
+          const freshNotes = await aiApi.listNotes(doc._id);
+          if (freshNotes.length > 0) {
+            setNotes(freshNotes);
+            setSelectedNote(freshNotes[0]);
+            setGenerationError(null);
+            setGenerationMessage('AI Notes generated successfully!');
+            return;
+          }
+        } catch {}
+      }
       const msg =
         err?.response?.data?.error?.message ||
         err?.message ||
@@ -388,6 +400,18 @@ export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
       }
     } catch (err: any) {
       console.error('Summary generation error:', err);
+      if (err?.name === 'AIJobTimeoutError' || err?.message?.includes('timed out')) {
+        try {
+          const freshSums = await aiApi.listSummaries(doc._id);
+          if (freshSums.length > 0) {
+            setSummaries(freshSums);
+            setSelectedSummary(freshSums[0]);
+            setGenerationError(null);
+            setGenerationMessage('AI Summary generated successfully!');
+            return;
+          }
+        } catch {}
+      }
       const msg =
         err?.response?.data?.error?.message ||
         err?.message ||

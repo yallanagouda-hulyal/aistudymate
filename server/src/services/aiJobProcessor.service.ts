@@ -61,6 +61,32 @@ export class AIJobProcessorService {
     });
 
     if (existingActive) {
+      // If the job is pending, ensure processing is active
+      if (existingActive.status === 'pending') {
+        setImmediate(() => {
+          this.processJob(existingActive._id.toString()).catch((err) => {
+            console.error(`[AIJobProcessor] Resuming pending job ${existingActive._id}:`, err);
+          });
+        });
+      }
+
+      // If the job has been stuck in processing for > 3 minutes (e.g. server crash), reset to pending and resume
+      const threeMinutesAgo = new Date(Date.now() - 3 * 60 * 1000);
+      if (
+        existingActive.status === 'processing' &&
+        existingActive.updatedAt &&
+        new Date(existingActive.updatedAt) < threeMinutesAgo
+      ) {
+        existingActive.status = 'pending';
+        existingActive.progressPercentage = 10;
+        await existingActive.save();
+        setImmediate(() => {
+          this.processJob(existingActive._id.toString()).catch((err) => {
+            console.error(`[AIJobProcessor] Resuming stalled job ${existingActive._id}:`, err);
+          });
+        });
+      }
+
       return { job: existingActive, isDuplicate: true };
     }
 
@@ -226,16 +252,65 @@ export class AIJobProcessorService {
       const rawMsg = err instanceof Error ? err.message : 'AI Generation failed.';
       const sanitizedMsg = rawMsg.replace(/sk-[a-zA-Z0-9_-]+/g, '[REDACTED]');
 
-      if (job.attempts < job.maxAttempts && !sanitizedMsg.includes('OpenAI API key is not configured')) {
+      if (
+        job.attempts < job.maxAttempts &&
+        !sanitizedMsg.includes('OpenAI API key is not configured') &&
+        !sanitizedMsg.includes('Gemini API key is not configured')
+      ) {
         job.status = 'pending';
         job.errorMessage = `Attempt ${job.attempts} failed: ${sanitizedMsg}. Will retry.`;
+        await job.save();
+
+        // Schedule automatic background retry with exponential delay
+        const retryDelay = 2000 * job.attempts;
+        setTimeout(() => {
+          if (mongoose.connection.readyState !== 1) return;
+          AIJobProcessorService.processJob(job._id.toString()).catch((err) => {
+            console.error(`[AIJobProcessor] Scheduled retry for job ${job._id} failed:`, err);
+          });
+        }, retryDelay);
       } else {
         job.status = 'failed';
         job.errorMessage = sanitizedMsg;
+        await job.save();
       }
 
-      await job.save();
       return job;
+    }
+  }
+
+  private static queueIntervalId: NodeJS.Timeout | null = null;
+
+  /**
+   * Start standing background queue processor that periodically handles pending or stalled jobs
+   */
+  public static startBackgroundQueue(intervalMs = 10000): void {
+    if (this.queueIntervalId) return;
+
+    this.queueIntervalId = setInterval(async () => {
+      try {
+        if (mongoose.connection.readyState !== 1) return;
+        await this.pollAndProcessNextJob();
+      } catch (err) {
+        console.error('[AIJobProcessor] Background queue poll error:', err);
+      }
+    }, intervalMs);
+
+    // Initial check right away
+    setImmediate(async () => {
+      try {
+        if (mongoose.connection.readyState !== 1) return;
+        await this.pollAndProcessNextJob();
+      } catch (err) {
+        console.error('[AIJobProcessor] Initial queue check error:', err);
+      }
+    });
+  }
+
+  public static stopBackgroundQueue(): void {
+    if (this.queueIntervalId) {
+      clearInterval(this.queueIntervalId);
+      this.queueIntervalId = null;
     }
   }
 

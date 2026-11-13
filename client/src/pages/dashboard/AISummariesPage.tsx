@@ -118,6 +118,17 @@ export const AISummariesPage: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Summary generation error:', err);
+      if (err?.name === 'AIJobTimeoutError' || err?.message?.includes('timed out')) {
+        try {
+          const freshSummaries = await aiApi.listSummaries(selectedDocId);
+          if (freshSummaries.length > 0) {
+            setSummaries(freshSummaries);
+            setActiveSummary(freshSummaries[0]);
+            setGenerationError(null);
+            return;
+          }
+        } catch {}
+      }
       const msg =
         err?.response?.data?.error?.message ||
         err?.message ||

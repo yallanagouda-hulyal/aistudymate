@@ -13,6 +13,15 @@ import {
   GenerateSummaryRequest,
 } from '../types/ai';
 
+export class AIJobTimeoutError extends Error {
+  public job?: AIJob;
+  constructor(message: string, job?: AIJob) {
+    super(message);
+    this.name = 'AIJobTimeoutError';
+    this.job = job;
+  }
+}
+
 export const aiApi = {
   /**
    * Queue a new AI Notes generation job
@@ -45,12 +54,14 @@ export const aiApi = {
     jobId: string,
     onProgress?: (job: AIJob) => void,
     intervalMs = 1500,
-    maxWaitMs = 60000
+    maxWaitMs = 120000
   ): Promise<AIJob> {
     const startTime = Date.now();
+    let lastJob: AIJob | undefined;
 
     while (Date.now() - startTime < maxWaitMs) {
       const job = await this.getJobStatus(jobId);
+      lastJob = job;
       if (onProgress) {
         onProgress(job);
       }
@@ -62,7 +73,10 @@ export const aiApi = {
       await new Promise((resolve) => setTimeout(resolve, intervalMs));
     }
 
-    throw new Error('AI generation timed out. The job is still processing in the background.');
+    throw new AIJobTimeoutError(
+      'AI generation timed out. The job is still processing in the background.',
+      lastJob
+    );
   },
 
   /**

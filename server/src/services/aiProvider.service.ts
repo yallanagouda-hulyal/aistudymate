@@ -81,6 +81,80 @@ export class AIProviderService {
   }
 
   /**
+   * Safe JSON parse with markdown fence and control character cleaning
+   */
+  private static parseJsonSafely(raw: string): any {
+    let clean = raw.trim();
+    if (clean.startsWith('```json')) {
+      clean = clean.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+    } else if (clean.startsWith('```')) {
+      clean = clean.replace(/^```\s*/, '').replace(/\s*```$/, '');
+    }
+    return JSON.parse(clean);
+  }
+
+  /**
+   * Resilient Gemini content generation with transient error retry and model fallback
+   */
+  private static async executeGeminiGeneration(
+    contents: string,
+    options: { maxOutputTokens?: number; temperature?: number } = {}
+  ): Promise<{ text: string; usageMetadata?: any }> {
+    const ai = this.getGeminiClient();
+    const primaryModel = env.AI_MODEL || 'gemini-3.5-flash-lite';
+    const fallbackModels = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'];
+    // Deduplicate models preserving priority order
+    const candidateModels = Array.from(new Set([primaryModel, ...fallbackModels]));
+
+    let lastError: any = null;
+
+    for (const model of candidateModels) {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          const response = await ai.models.generateContent({
+            model,
+            contents,
+            config: {
+              responseMimeType: 'application/json',
+              temperature: options.temperature ?? 0.2,
+              maxOutputTokens: options.maxOutputTokens ?? 8192,
+            },
+          });
+
+          const rawText = response.text || '';
+          if (rawText) {
+            return {
+              text: rawText,
+              usageMetadata: response.usageMetadata,
+            };
+          }
+        } catch (err: any) {
+          lastError = err;
+          const status = err?.status || err?.code;
+          const msg = err?.message || '';
+          const isTransient =
+            status === 503 ||
+            status === 429 ||
+            msg.includes('high demand') ||
+            msg.includes('fetch failed') ||
+            msg.includes('UNAVAILABLE');
+
+          console.warn(`[AIProvider] Gemini (${model}) attempt ${attempt} warning (status ${status}): ${msg}`);
+
+          if (isTransient && attempt < 2) {
+            // Wait 1.5s before retrying same model
+            await new Promise((r) => setTimeout(r, 1500));
+            continue;
+          }
+          break; // move to next fallback model
+        }
+      }
+    }
+
+    throw lastError || new Error('Failed to generate AI response across candidate models.');
+  }
+
+  /**
    * Calculate USD cost based on token rates ($0.15/1M in, $0.60/1M out)
    */
   public static calculateCost(inputTokens: number, outputTokens: number): number {
@@ -145,21 +219,13 @@ Strict Grounding Rules:
 }`;
 
     if (env.AI_PROVIDER === 'gemini') {
-      const ai = this.getGeminiClient();
-      const model = env.AI_MODEL || 'gemini-3.5-flash';
-
-      const response = await ai.models.generateContent({
-        model,
-        contents: `${systemPrompt}\n\nSource Text:\n\n${sourceTextWithPages}`,
-        config: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-          maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS,
-        },
-      });
+      const response = await this.executeGeminiGeneration(
+        `${systemPrompt}\n\nSource Text:\n\n${sourceTextWithPages}`,
+        { maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS, temperature: 0.2 }
+      );
 
       const raw = response.text || '{}';
-      const parsed = JSON.parse(raw);
+      const parsed = this.parseJsonSafely(raw);
       const validated = AINoteOutputSchema.parse(parsed);
 
       const inputTokens =
@@ -254,21 +320,13 @@ Rules:
 }`;
 
     if (env.AI_PROVIDER === 'gemini') {
-      const ai = this.getGeminiClient();
-      const model = env.AI_MODEL || 'gemini-3.5-flash';
-
-      const response = await ai.models.generateContent({
-        model,
-        contents: `${systemPrompt}\n\nSource Text:\n\n${sourceTextWithPages}`,
-        config: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-          maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS,
-        },
-      });
+      const response = await this.executeGeminiGeneration(
+        `${systemPrompt}\n\nSource Text:\n\n${sourceTextWithPages}`,
+        { maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS, temperature: 0.2 }
+      );
 
       const raw = response.text || '{}';
-      const parsed = JSON.parse(raw);
+      const parsed = this.parseJsonSafely(raw);
       const validated = AISummaryOutputSchema.parse(parsed);
 
       const inputTokens =

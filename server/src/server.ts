@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { env } from './config/env.js';
+import { AIJobProcessorService } from './services/aiJobProcessor.service.js';
 
 async function bootstrap() {
   try {
@@ -8,6 +9,9 @@ async function bootstrap() {
 
     // Connect to MongoDB
     await connectDatabase();
+
+    // Start background AI queue processor
+    AIJobProcessorService.startBackgroundQueue(10000);
 
     const app = createApp();
 
@@ -18,6 +22,7 @@ async function bootstrap() {
 
     const shutdown = async (signal: string) => {
       console.log(`\n🛑 Received ${signal}. Gracefully shutting down...`);
+      AIJobProcessorService.stopBackgroundQueue();
       server.close(async () => {
         console.log('HTTP server closed.');
         await disconnectDatabase();

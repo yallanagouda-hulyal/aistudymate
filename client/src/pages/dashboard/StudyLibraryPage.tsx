@@ -18,6 +18,7 @@ import {
 import { useLanguage } from '../../context/LanguageContext';
 import { documentApi } from '../../services/documentApi';
 import { DocumentItem, PageMetadata } from '../../types/document';
+import { StudyWorkspaceModal } from '../../components/dashboard/StudyWorkspaceModal';
 
 export const StudyLibraryPage: React.FC = () => {
   const { language } = useLanguage();
@@ -38,7 +39,6 @@ export const StudyLibraryPage: React.FC = () => {
 
   // Detail Modal state
   const [selectedDoc, setSelectedDoc] = useState<(DocumentItem & { pageMetadata?: PageMetadata[] }) | null>(null);
-  const [loadingDetails, setLoadingDetails] = useState<boolean>(false);
 
   // Delete confirmation modal state
   const [documentToDelete, setDocumentToDelete] = useState<DocumentItem | null>(null);
@@ -172,14 +172,11 @@ export const StudyLibraryPage: React.FC = () => {
   // View document details
   const handleOpenDetails = async (doc: DocumentItem) => {
     try {
-      setLoadingDetails(true);
       setSelectedDoc(doc);
       const detailed = await documentApi.getDocument(doc._id);
       setSelectedDoc(detailed);
     } catch (err) {
       console.error('Error fetching document details:', err);
-    } finally {
-      setLoadingDetails(false);
     }
   };
 
@@ -515,7 +512,10 @@ export const StudyLibraryPage: React.FC = () => {
                 className="bg-white rounded-2xl p-5 border border-surface-border hover:border-brand-200 hover:shadow-md transition-all flex flex-col justify-between group space-y-4"
               >
                 {/* Header */}
-                <div className="space-y-3">
+                <div
+                  className="space-y-3 cursor-pointer"
+                  onClick={() => handleOpenDetails(doc)}
+                >
                   <div className="flex items-start justify-between gap-3">
                     <div className="w-10 h-10 rounded-xl bg-purple-50 text-deepPurple flex items-center justify-center shrink-0 border border-purple-100 group-hover:bg-deepPurple group-hover:text-white transition-colors">
                       <FileText className="w-5 h-5" />
@@ -559,9 +559,10 @@ export const StudyLibraryPage: React.FC = () => {
                 <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
                   <button
                     onClick={() => handleOpenDetails(doc)}
-                    className="inline-flex items-center space-x-1.5 text-xs font-bold text-deepPurple hover:text-primaryPurple transition-colors cursor-pointer"
+                    className="inline-flex items-center space-x-1.5 text-xs font-bold text-deepPurple hover:text-primaryPurple transition-colors cursor-pointer group/btn"
                   >
-                    <span>{language === 'kn' ? 'ಪುಟಗಳ ವಿವರ' : 'View Pages'}</span>
+                    <Sparkles className="w-3.5 h-3.5 text-primaryPurple group-hover/btn:rotate-12 transition-transform" />
+                    <span>{language === 'kn' ? 'ಅಧ್ಯಯನ ಕಾರ್ಯಕ್ಷೇತ್ರ' : 'Study Workspace'}</span>
                     <ChevronRight className="w-3.5 h-3.5" />
                   </button>
 
@@ -589,160 +590,17 @@ export const StudyLibraryPage: React.FC = () => {
       </div>
 
       {/* ========================================================= */}
-      {/* 6. DOCUMENT DETAILS MODAL */}
+      {/* 6. AI STUDY WORKSPACE MODAL */}
       {/* ========================================================= */}
-      {selectedDoc && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-darkText/60 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-in fade-in duration-200">
-          <div
-            className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-surface-border overflow-hidden relative flex flex-col max-h-[90vh]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Header */}
-            <div className="bg-gradient-to-r from-deepPurple to-primaryPurple p-6 text-white flex items-center justify-between shrink-0">
-              <div className="flex items-center space-x-3 truncate mr-4">
-                <div className="w-10 h-10 rounded-xl bg-white/10 backdrop-blur-md flex items-center justify-center border border-white/20 shrink-0">
-                  <FileText className="w-5 h-5 text-brand-200" />
-                </div>
-                <div className="truncate">
-                  <span className="text-[10px] uppercase font-bold tracking-wider text-brand-200 block">
-                    {language === 'kn' ? 'ದಾಖಲೆ ಮಾಹಿತಿ' : 'Document Ingestion Details'}
-                  </span>
-                  <h3 className="text-base sm:text-lg font-bold truncate">
-                    {selectedDoc.originalFileName}
-                  </h3>
-                </div>
-              </div>
-              <button
-                onClick={() => setSelectedDoc(null)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 overflow-y-auto space-y-6 flex-1">
-              {/* Quick Specs */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                    {language === 'kn' ? 'ಪುಟಗಳು' : 'Total Pages'}
-                  </span>
-                  <span className="text-sm font-extrabold text-slate-800">
-                    {selectedDoc.pageCount}
-                  </span>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                    {language === 'kn' ? 'ಫೈಲ್ ಗಾತ್ರ' : 'File Size'}
-                  </span>
-                  <span className="text-sm font-extrabold text-slate-800">
-                    {formatFileSize(selectedDoc.fileSize)}
-                  </span>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                    {language === 'kn' ? 'ಸ್ಥಿತಿ' : 'Status'}
-                  </span>
-                  <span className="text-sm font-extrabold text-emerald-700 capitalize">
-                    {selectedDoc.processingStatus}
-                  </span>
-                </div>
-
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-100">
-                  <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                    {language === 'kn' ? 'ಅಪ್‌ಲೋಡ್ ದಿನಾಂಕ' : 'Uploaded On'}
-                  </span>
-                  <span className="text-sm font-extrabold text-slate-800">
-                    {formatDate(selectedDoc.createdAt)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Page-by-Page Metadata Breakdown */}
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                    {language === 'kn' ? 'ಪುಟವಾರು ಪಠ್ಯ ವಿಶ್ಲೇಷಣೆ' : 'Page-by-Page Text Extraction'}
-                  </h4>
-                  <span className="text-[11px] font-semibold text-primaryPurple">
-                    {selectedDoc.pageMetadata?.length || 0} {language === 'kn' ? 'ಪುಟಗಳು ಪತ್ತೆಯಾಗಿವೆ' : 'pages extracted'}
-                  </span>
-                </div>
-
-                {loadingDetails ? (
-                  <div className="p-8 text-center space-y-2">
-                    <RefreshCw className="w-5 h-5 text-primaryPurple animate-spin mx-auto" />
-                    <span className="text-xs text-slate-500">Loading page details...</span>
-                  </div>
-                ) : (
-                  <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                    {selectedDoc.pageMetadata && selectedDoc.pageMetadata.length > 0 ? (
-                      selectedDoc.pageMetadata.map((page) => (
-                        <div
-                          key={page.pageNumber}
-                          className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-bold text-deepPurple">
-                              {language === 'kn' ? `ಪುಟ ${page.pageNumber}` : `Page ${page.pageNumber}`}
-                            </span>
-                            <span className="text-[11px] font-medium text-slate-500">
-                              {page.wordCount} words • {page.charCount} chars
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-600 line-clamp-2 italic bg-white p-2 rounded-lg border border-slate-100">
-                            &ldquo;{page.previewText || 'No text snippet available'}&rdquo;
-                          </p>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-xl">
-                        No individual page breakdown available.
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Phase 6 AI Readiness Notice */}
-              <div className="p-4 rounded-2xl bg-lavender/60 border border-brand-200 flex items-start space-x-3">
-                <Sparkles className="w-5 h-5 text-primaryPurple shrink-0 mt-0.5" />
-                <div className="text-xs">
-                  <span className="font-bold text-deepPurple block">
-                    {language === 'kn' ? 'ಮುಂದಿನ ಹಂತ: AI ಉತ್ಪಾದನೆ' : 'Next Phase: AI Generation'}
-                  </span>
-                  <p className="text-slate-600 mt-0.5 leading-relaxed">
-                    {language === 'kn'
-                      ? 'ಈ ದಾಖಲೆಯು AI ನೋಟ್ಸ್, ರಸಪ್ರಶ್ನೆಗಳು ಮತ್ತು ಸಾರಾಂಶಗಳನ್ನು ರಚಿಸಲು ಸಿದ್ಧವಾಗಿದೆ. ಮುಂದಿನ ಹಂತದಲ್ಲಿ ಈ ಮಾಡ್ಯೂಲ್‌ಗಳು ಸಕ್ರಿಯಗೊಳ್ಳಲಿವೆ.'
-                      : 'This document is segmented and indexed for Phase 6. AI Notes, Summaries, and Quiz Practice generators will run directly against this content.'}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Footer */}
-            <div className="p-4 bg-slate-50 border-t border-surface-border flex items-center justify-between shrink-0">
-              <button
-                onClick={() => handleDownloadFile(selectedDoc)}
-                className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl text-xs font-bold text-deepPurple bg-white border border-brand-200 hover:bg-lavender transition-all cursor-pointer shadow-xs"
-              >
-                <Download className="w-4 h-4" />
-                <span>{language === 'kn' ? 'ಮೂಲ PDF ಡೌನ್‌ಲೋಡ್' : 'Download Original PDF'}</span>
-              </button>
-
-              <button
-                onClick={() => setSelectedDoc(null)}
-                className="px-5 py-2 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
-              >
-                {language === 'kn' ? 'ಮುಚ್ಚಿ' : 'Close'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <StudyWorkspaceModal
+        document={selectedDoc}
+        isOpen={!!selectedDoc}
+        onClose={() => setSelectedDoc(null)}
+        onDocumentDeleted={(deletedId) => {
+          setDocuments((prev) => prev.filter((d) => d._id !== deletedId));
+          setSelectedDoc(null);
+        }}
+      />
 
       {/* ========================================================= */}
       {/* 7. DELETE CONFIRMATION MODAL */}

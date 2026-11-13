@@ -77,6 +77,16 @@ export const documentApi = {
   },
 
   /**
+   * Fetch PDF blob and return an object URL for embedded preview
+   */
+  async getPreviewBlobUrl(id: string): Promise<string> {
+    const res = await apiClient.get(`/documents/${id}/file`, {
+      responseType: 'blob',
+    });
+    return window.URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+  },
+
+  /**
    * Delete document by ID
    */
   async deleteDocument(id: string): Promise<void> {

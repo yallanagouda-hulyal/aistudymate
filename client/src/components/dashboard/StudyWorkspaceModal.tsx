@@ -21,12 +21,17 @@ import {
   ExternalLink,
   ChevronDown,
   FileCheck,
+  GraduationCap,
+  Play,
+  Award,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { documentApi } from '../../services/documentApi';
 import { aiApi } from '../../services/aiApi';
 import { DocumentItem } from '../../types/document';
-import { NoteItem, NoteType, SummaryItem, SummaryType, AIJob } from '../../types/ai';
+import { NoteItem, NoteType, SummaryItem, SummaryType, AIJob, QuizItem } from '../../types/ai';
 import { useLanguage } from '../../context/LanguageContext';
+import { QuizGeneratorModal } from '../quiz/QuizGeneratorModal';
 
 interface StudyWorkspaceModalProps {
   document: DocumentItem | null;
@@ -35,7 +40,7 @@ interface StudyWorkspaceModalProps {
   onDocumentDeleted?: (documentId: string) => void;
 }
 
-type WorkspaceTab = 'notes' | 'summaries' | 'pdf-preview' | 'extraction-details';
+type WorkspaceTab = 'notes' | 'summaries' | 'quizzes' | 'pdf-preview' | 'extraction-details';
 
 export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
   document: doc,
@@ -44,9 +49,15 @@ export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
   onDocumentDeleted,
 }) => {
   const { language } = useLanguage();
+  const navigate = useNavigate();
 
   // Active Workspace Tab
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('notes');
+
+  // Quizzes state
+  const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
+  const [loadingQuizzes, setLoadingQuizzes] = useState<boolean>(false);
+  const [showQuizModal, setShowQuizModal] = useState<boolean>(false);
 
   // Document details (enriched with page breakdown)
   const [detailedDoc, setDetailedDoc] = useState<DocumentItem | null>(null);
@@ -197,9 +208,23 @@ export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
       }
     };
 
+    // Fetch existing quizzes for this document
+    const fetchQuizzes = async () => {
+      try {
+        setLoadingQuizzes(true);
+        const fetchedQuizzes = await aiApi.listQuizzes(doc._id);
+        setQuizzes(fetchedQuizzes);
+      } catch (err) {
+        console.error('Failed to load document quizzes:', err);
+      } finally {
+        setLoadingQuizzes(false);
+      }
+    };
+
     fetchDocDetails();
     fetchNotes();
     fetchSummaries();
+    fetchQuizzes();
   }, [isOpen, doc?._id]);
 
   // Load PDF Preview blob URL when preview tab is opened
@@ -621,6 +646,23 @@ export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
             </button>
 
             <button
+              onClick={() => setActiveTab('quizzes')}
+              className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
+                activeTab === 'quizzes'
+                  ? 'bg-white text-deepPurple shadow-sm'
+                  : 'text-white/80 hover:bg-white/10'
+              }`}
+            >
+              <GraduationCap className="w-3.5 h-3.5 text-primaryPurple" />
+              <span>{language === 'kn' ? 'ರಸಪ್ರಶ್ನೆಗಳು' : 'Practice Quizzes'}</span>
+              <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-extrabold ${
+                activeTab === 'quizzes' ? 'bg-lavender text-deepPurple' : 'bg-white/20 text-white'
+              }`}>
+                {quizzes.length}
+              </span>
+            </button>
+
+            <button
               onClick={() => setActiveTab('pdf-preview')}
               className={`flex items-center space-x-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0 ${
                 activeTab === 'pdf-preview'
@@ -696,6 +738,16 @@ export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
               >
                 <BookOpen className="w-3.5 h-3.5 text-emerald-600 group-hover:scale-110 transition-transform" />
                 <span>{language === 'kn' ? 'ಸಾರಾಂಶ ರಚಿಸಿ' : 'Generate Summary'}</span>
+              </button>
+
+              {/* Action 5: Quiz Generator */}
+              <button
+                onClick={() => setShowQuizModal(true)}
+                disabled={isGenerating}
+                className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold text-white bg-primaryPurple border border-primaryPurple hover:bg-deepPurple transition-all cursor-pointer shadow-2xs shrink-0 disabled:opacity-50 group"
+              >
+                <GraduationCap className="w-3.5 h-3.5 text-white group-hover:scale-110 transition-transform" />
+                <span>{language === 'kn' ? 'ರಸಪ್ರಶ್ನೆ ರಚಿಸಿ' : 'Generate Quiz'}</span>
               </button>
             </div>
 
@@ -1406,7 +1458,109 @@ export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
             </div>
           )}
 
-          {/* TAB 3: PDF PREVIEW */}
+          {/* TAB 3: PRACTICE QUIZZES */}
+          {activeTab === 'quizzes' && (
+            <div className="bg-white rounded-2xl p-6 border border-surface-border h-full flex flex-col space-y-5 overflow-y-auto">
+              <div className="flex items-center justify-between pb-3 border-b border-surface-border">
+                <div className="flex items-center space-x-2 text-xs font-bold text-slate-800">
+                  <GraduationCap className="w-4 h-4 text-primaryPurple" />
+                  <span>Practice Quizzes Grounded in this Document</span>
+                  <span className="text-slate-400">•</span>
+                  <span className="text-slate-500">{quizzes.length} Available</span>
+                </div>
+                <button
+                  onClick={() => setShowQuizModal(true)}
+                  className="px-3.5 py-1.5 rounded-xl bg-primaryPurple text-white text-xs font-bold hover:bg-deepPurple shadow-sm flex items-center space-x-1.5 transition-all"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Generate New Quiz</span>
+                </button>
+              </div>
+
+              {loadingQuizzes ? (
+                <div className="p-12 text-center space-y-2 my-auto">
+                  <RefreshCw className="w-6 h-6 text-primaryPurple animate-spin mx-auto" />
+                  <span className="text-xs text-slate-500 font-semibold">Loading practice quizzes...</span>
+                </div>
+              ) : quizzes.length === 0 ? (
+                <div className="p-12 text-center text-slate-400 space-y-3 my-auto">
+                  <GraduationCap className="w-12 h-12 mx-auto text-brand-300" />
+                  <h4 className="text-sm font-bold text-slate-700">
+                    {language === 'kn' ? 'ಯಾವುದೇ ರಸಪ್ರಶ್ನೆಗಳು ಕಂಡುಬಂದಿಲ್ಲ' : 'No Practice Quizzes Yet'}
+                  </h4>
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Generate instant 4-option MCQs directly from this document with server-side scoring, timer tracking, and detailed explanations.
+                  </p>
+                  <button
+                    onClick={() => setShowQuizModal(true)}
+                    className="px-4 py-2 rounded-xl bg-primaryPurple text-white text-xs font-bold hover:bg-deepPurple shadow-sm"
+                  >
+                    Generate First Quiz for this Document
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {quizzes.map((q) => {
+                    const hasAttempts = q.totalAttemptsCount > 0;
+                    return (
+                      <div
+                        key={q._id}
+                        className="p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 hover:bg-white hover:border-brand-300 shadow-soft-sm transition-all flex flex-col justify-between space-y-4"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between text-[11px]">
+                            <span className="capitalize font-bold text-primaryPurple px-2 py-0.5 rounded-md bg-lavender">
+                              {q.difficulty} • {q.numQuestions} MCQs
+                            </span>
+                            <span className="uppercase text-slate-500 font-bold tracking-wider">
+                              {q.targetExam}
+                            </span>
+                          </div>
+
+                          <h4 className="text-sm font-bold text-darkText leading-snug">{q.title}</h4>
+
+                          {q.customFocus && (
+                            <div className="text-[11px] text-slate-600 bg-white px-2 py-0.5 rounded-md border border-slate-200/70 truncate">
+                              🎯 Focus: <span className="font-semibold">{q.customFocus}</span>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="pt-3 border-t border-slate-200/60 flex items-center justify-between">
+                          <div className="text-xs">
+                            {hasAttempts ? (
+                              <div className="flex items-center space-x-1 text-emerald-700 font-bold">
+                                <Award className="w-3.5 h-3.5" />
+                                <span>Best: {q.highestScore}%</span>
+                                <span className="text-[10px] text-slate-400 font-normal">
+                                  ({q.totalAttemptsCount} attempt{q.totalAttemptsCount > 1 ? 's' : ''})
+                                </span>
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 font-medium">Not attempted</span>
+                            )}
+                          </div>
+
+                          <button
+                            onClick={() => {
+                              onClose();
+                              navigate(`/dashboard/quizzes/${q._id}`);
+                            }}
+                            className="px-3.5 py-1.5 rounded-xl bg-primaryPurple text-white text-xs font-bold hover:bg-deepPurple shadow-sm flex items-center space-x-1.5 transition-all"
+                          >
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>{hasAttempts ? 'Retake' : 'Start'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: PDF PREVIEW */}
           {activeTab === 'pdf-preview' && (
             <div className="bg-white rounded-2xl p-4 border border-surface-border h-full flex flex-col">
               <div className="flex items-center justify-between pb-3 border-b border-surface-border mb-3">
@@ -1627,6 +1781,19 @@ export const StudyWorkspaceModal: React.FC<StudyWorkspaceModalProps> = ({
           </div>
         </div>
       )}
+
+      {/* Standalone Quiz Generator Modal preselected for this document */}
+      <QuizGeneratorModal
+        isOpen={showQuizModal}
+        onClose={() => setShowQuizModal(false)}
+        preselectedDocumentId={doc._id}
+        onQuizGenerated={(newQuiz) => {
+          setQuizzes((prev) => [newQuiz, ...prev]);
+          setActiveTab('quizzes');
+          onClose();
+          navigate(`/dashboard/quizzes/${newQuiz._id}`);
+        }}
+      />
     </div>
   );
 };

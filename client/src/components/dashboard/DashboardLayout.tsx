@@ -75,8 +75,7 @@ const SIDEBAR_ITEMS: SidebarNavItem[] = [
     labelKn: 'ಎಐ ರಸಪ್ರಶ್ನೆ',
     path: '/dashboard/quizzes',
     icon: GraduationCap,
-    isAvailable: false,
-    phaseBadge: 'Phase 5',
+    isAvailable: true,
   },
   {
     id: 'mockTests',

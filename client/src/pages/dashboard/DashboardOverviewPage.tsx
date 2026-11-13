@@ -71,19 +71,7 @@ export const DashboardOverviewPage: React.FC = () => {
         navigate('/dashboard/summaries');
         break;
       case 'quiz':
-        setActiveModalAction({
-          title: 'AI Practice Quiz Generator',
-          phase: 'Phase 5',
-          description:
-            'Creates 4-option MCQs tailored to Indian competitive exams (SSC, Railway, Police) with customizable question counts and difficulty tiers.',
-          upcomingFeatures: [
-            '5, 10, or 20 questions per quiz',
-            'Easy, Medium, Hard difficulty tiers',
-            'English and Kannada language selection',
-            'Server-side grading & line-by-line explanations',
-          ],
-          routePath: '/dashboard/quizzes',
-        });
+        navigate('/dashboard/quizzes');
         break;
       case 'upload':
         navigate('/dashboard/library');

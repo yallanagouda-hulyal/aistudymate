@@ -11,6 +11,15 @@ import {
   SummaryDetailResponse,
   GenerateNotesRequest,
   GenerateSummaryRequest,
+  GenerateQuizRequest,
+  SubmitQuizAttemptRequest,
+  QuizItem,
+  QuizListResponse,
+  QuizDetailResponse,
+  SubmitQuizAttemptResponse,
+  QuizAttemptsResponse,
+  QuizAttemptItem,
+  QuizQuestionItem,
 } from '../types/ai';
 
 export class AIJobTimeoutError extends Error {
@@ -118,5 +127,55 @@ export const aiApi = {
 
   async deleteSummary(id: string): Promise<void> {
     await apiClient.delete(`/ai/summaries/${id}`);
+  },
+
+  /**
+   * Quizzes management
+   */
+  async generateQuiz(payload: GenerateQuizRequest): Promise<AIJob> {
+    const res = await apiClient.post<AIJobResponse>('/ai/quizzes/generate', payload);
+    return res.data.data.job;
+  },
+
+  async listQuizzes(documentId?: string): Promise<QuizItem[]> {
+    const params = documentId ? { documentId } : {};
+    const res = await apiClient.get<QuizListResponse>('/ai/quizzes', { params });
+    return res.data.data.quizzes;
+  },
+
+  async getQuiz(
+    id: string,
+    includeAnswers = false
+  ): Promise<{ quiz: QuizItem; answersIncluded?: boolean }> {
+    const res = await apiClient.get<QuizDetailResponse>(`/ai/quizzes/${id}`, {
+      params: includeAnswers ? { includeAnswers: 'true' } : {},
+    });
+    return {
+      quiz: res.data.data.quiz,
+      answersIncluded: res.data.data.answersIncluded,
+    };
+  },
+
+  async submitQuizAttempt(
+    id: string,
+    payload: SubmitQuizAttemptRequest
+  ): Promise<{ attempt: QuizAttemptItem; questions: QuizQuestionItem[] }> {
+    const res = await apiClient.post<SubmitQuizAttemptResponse>(
+      `/ai/quizzes/${id}/submit`,
+      payload
+    );
+    return {
+      attempt: res.data.data.attempt,
+      questions: res.data.data.questions,
+    };
+  },
+
+  async listQuizAttempts(id: string): Promise<QuizAttemptItem[]> {
+    const res = await apiClient.get<QuizAttemptsResponse>(`/ai/quizzes/${id}/attempts`);
+    return res.data.data.attempts;
+  },
+
+  async deleteQuiz(id: string): Promise<void> {
+    await apiClient.delete(`/ai/quizzes/${id}`);
   },
 };

@@ -16,6 +16,7 @@ import { DashboardOverviewPage } from './pages/dashboard/DashboardOverviewPage';
 import { StudyLibraryPage } from './pages/dashboard/StudyLibraryPage';
 import { AINotesPage } from './pages/dashboard/AINotesPage';
 import { AISummariesPage } from './pages/dashboard/AISummariesPage';
+import { AIQuizzesPage } from './pages/dashboard/AIQuizzesPage';
 import { ProfileSettingsPage } from './pages/dashboard/ProfileSettingsPage';
 import { ComingSoonWorkspacePage } from './pages/dashboard/ComingSoonWorkspacePage';
 
@@ -81,7 +82,8 @@ const AppContent: React.FC = () => {
             <Route path="library" element={<StudyLibraryPage />} />
             <Route path="notes" element={<AINotesPage />} />
             <Route path="summaries" element={<AISummariesPage />} />
-            <Route path="quizzes" element={<ComingSoonWorkspacePage moduleKey="quizzes" />} />
+            <Route path="quizzes" element={<AIQuizzesPage />} />
+            <Route path="quizzes/:quizId" element={<AIQuizzesPage />} />
             <Route path="mock-tests" element={<ComingSoonWorkspacePage moduleKey="mock-tests" />} />
             <Route path="flashcards" element={<ComingSoonWorkspacePage moduleKey="flashcards" />} />
             <Route path="planner" element={<ComingSoonWorkspacePage moduleKey="planner" />} />

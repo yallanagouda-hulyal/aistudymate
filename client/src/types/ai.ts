@@ -9,6 +9,9 @@ export type SummaryType = 'short' | 'detailed' | 'key_takeaways' | 'revision';
 
 export type JobStatus = 'pending' | 'processing' | 'completed' | 'failed';
 
+export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'mixed';
+export type QuizQuestionCount = 5 | 10 | 15 | 20;
+
 export interface PageRangeConfig {
   startPage?: number;
   endPage?: number;
@@ -19,10 +22,12 @@ export interface AIJob {
   _id: string;
   studentId: string;
   documentId: string;
-  jobType: 'notes' | 'summary';
+  jobType: 'notes' | 'summary' | 'quiz';
   configuration: {
     noteType?: NoteType;
     summaryType?: SummaryType;
+    numQuestions?: QuizQuestionCount;
+    difficulty?: QuizDifficulty;
     pageRange?: PageRangeConfig;
     targetExam?: string;
     customFocus?: string;
@@ -137,3 +142,109 @@ export interface SummaryDetailResponse {
     summary: SummaryItem;
   };
 }
+
+export interface QuizQuestionItem {
+  questionId: string;
+  questionText: string;
+  options: string[]; // exactly 4 options
+  correctOptionIndex?: number; // only provided after submission or when authorized
+  explanation?: string; // only provided after submission or when authorized
+  sourcePageNumber: number;
+  difficulty: 'easy' | 'medium' | 'hard';
+}
+
+export interface QuizItem {
+  _id: string;
+  studentId: string;
+  documentId: {
+    _id: string;
+    originalFileName: string;
+    pageCount: number;
+  } | string;
+  title: string;
+  numQuestions: number;
+  difficulty: QuizDifficulty;
+  targetExam: string;
+  customFocus?: string;
+  pageRange?: PageRangeConfig;
+  questions: QuizQuestionItem[];
+  totalAttemptsCount: number;
+  highestScore: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuizAnswerSubmission {
+  questionIndex: number;
+  questionId?: string;
+  selectedOptionIndex: number;
+}
+
+export interface QuizAttemptItem {
+  _id: string;
+  studentId: string;
+  quizId: string;
+  documentId?: string;
+  answers: Array<{
+    questionIndex: number;
+    questionId?: string;
+    selectedOptionIndex: number;
+    isCorrect?: boolean;
+  }>;
+  totalQuestions: number;
+  correctAnswers: number;
+  incorrectAnswers: number;
+  unansweredCount: number;
+  scorePercentage: number;
+  timeSpentSeconds: number;
+  status: 'in_progress' | 'completed' | 'abandoned';
+  startedAt: string;
+  completedAt?: string;
+  createdAt: string;
+}
+
+export interface GenerateQuizRequest {
+  documentId: string;
+  numQuestions: QuizQuestionCount;
+  difficulty: QuizDifficulty;
+  pageRange?: PageRangeConfig;
+  targetExam?: string;
+  customFocus?: string;
+}
+
+export interface SubmitQuizAttemptRequest {
+  answers: QuizAnswerSubmission[];
+  timeSpentSeconds: number;
+}
+
+export interface QuizListResponse {
+  success: boolean;
+  data: {
+    quizzes: QuizItem[];
+  };
+}
+
+export interface QuizDetailResponse {
+  success: boolean;
+  data: {
+    quiz: QuizItem;
+    answersIncluded?: boolean;
+  };
+}
+
+export interface SubmitQuizAttemptResponse {
+  success: boolean;
+  message: string;
+  data: {
+    attempt: QuizAttemptItem;
+    questions: QuizQuestionItem[];
+  };
+}
+
+export interface QuizAttemptsResponse {
+  success: boolean;
+  data: {
+    attempts: QuizAttemptItem[];
+  };
+}
+

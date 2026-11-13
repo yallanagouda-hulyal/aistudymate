@@ -53,3 +53,26 @@ export const updateNoteSchema = z.object({
   content: z.string().min(10, 'Content must have at least 10 characters').optional(),
   keyPoints: z.array(z.string()).optional(),
 });
+
+export const generateQuizSchema = z.object({
+  documentId: z.string().regex(objectIdRegex, 'Invalid document ID format'),
+  numQuestions: z
+    .union([z.literal(5), z.literal(10), z.literal(15), z.literal(20)])
+    .default(10),
+  difficulty: z.enum(['easy', 'medium', 'hard', 'mixed']).default('medium'),
+  pageRange: pageRangeSchema.optional(),
+  targetExam: z.string().trim().max(100).optional(),
+  customFocus: z.string().trim().max(200).optional(),
+});
+
+export const submitQuizAttemptSchema = z.object({
+  answers: z.array(
+    z.object({
+      questionIndex: z.number().int().min(0),
+      questionId: z.string().optional(),
+      selectedOptionIndex: z.number().int().min(0).max(3),
+    })
+  ),
+  timeSpentSeconds: z.number().int().min(0).optional().default(0),
+});
+

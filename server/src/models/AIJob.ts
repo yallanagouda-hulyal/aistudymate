@@ -1,11 +1,13 @@
 import mongoose, { Document as MongooseDocument, Schema } from 'mongoose';
 
-export type AIJobType = 'notes' | 'summary';
+export type AIJobType = 'notes' | 'summary' | 'quiz';
 export type AIJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
 
 export interface IAIJobConfiguration {
   noteType?: 'short' | 'detailed' | 'chapter_wise' | 'key_points' | 'definitions';
   summaryType?: 'short' | 'detailed' | 'key_takeaways' | 'revision';
+  numQuestions?: 5 | 10 | 15 | 20;
+  difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
   pageRange?: {
     startPage?: number;
     endPage?: number;
@@ -53,7 +55,7 @@ const aiJobSchema = new Schema<IAIJob>(
     },
     jobType: {
       type: String,
-      enum: ['notes', 'summary'],
+      enum: ['notes', 'summary', 'quiz'],
       required: true,
       index: true,
     },

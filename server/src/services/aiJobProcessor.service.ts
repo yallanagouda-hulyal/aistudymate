@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { AIJob, IAIJob, AIJobType, IAIJobConfiguration } from '../models/AIJob.js';
 import { DocumentModel, DocumentPage } from '../models/Document.js';
 import { Note, Summary } from '../models/NoteAndSummary.js';
+import { Quiz } from '../models/Quiz.js';
 import { AIProviderService } from './aiProvider.service.js';
 import { env } from '../config/env.js';
 
@@ -40,6 +41,24 @@ export class AIJobProcessorService {
       const err: any = new Error('Document not found or you do not have permission to access it.');
       err.statusCode = 404;
       throw err;
+    }
+
+    if (configuration?.pageRange) {
+      const { startPage, endPage } = configuration.pageRange;
+      if (startPage && startPage > document.pageCount) {
+        const err: any = new Error(
+          `Start page (${startPage}) cannot exceed document page count (${document.pageCount}).`
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+      if (endPage && endPage > document.pageCount) {
+        const err: any = new Error(
+          `End page (${endPage}) cannot exceed document page count (${document.pageCount}).`
+        );
+        err.statusCode = 400;
+        throw err;
+      }
     }
 
     // 2. Enforce Daily AI generation limit
@@ -235,6 +254,48 @@ export class AIJobProcessorService {
         });
 
         job.resultId = summary._id as any;
+        job.estimatedInputTokens = usage.inputTokens;
+        job.estimatedOutputTokens = usage.outputTokens;
+        job.estimatedCost = usage.estimatedCost;
+        job.progressPercentage = 100;
+        job.status = 'completed';
+        job.completedAt = new Date();
+        await job.save();
+
+        return job;
+      } else if (job.jobType === 'quiz') {
+        const numQuestions = (job.configuration.numQuestions as 5 | 10 | 15 | 20) || 10;
+        const difficulty = job.configuration.difficulty || 'medium';
+        const targetExam = job.configuration.targetExam || 'Competitive Exams';
+
+        const { output, usage } = await AIProviderService.generateQuiz({
+          documentTitle: document.originalFileName,
+          pages,
+          numQuestions,
+          difficulty,
+          targetExam,
+          customFocus: job.configuration.customFocus,
+        });
+
+        job.progressPercentage = 80;
+        await job.save();
+
+        // Save Quiz in MongoDB
+        const quiz = await Quiz.create({
+          studentId: job.studentId,
+          documentId: document._id,
+          title: output.title,
+          numQuestions: output.questions.length,
+          difficulty,
+          targetExam,
+          customFocus: job.configuration.customFocus,
+          pageRange: job.configuration.pageRange || { allPages: true },
+          questions: output.questions,
+          totalAttemptsCount: 0,
+          highestScore: 0,
+        });
+
+        job.resultId = quiz._id as any;
         job.estimatedInputTokens = usage.inputTokens;
         job.estimatedOutputTokens = usage.outputTokens;
         job.estimatedCost = usage.estimatedCost;

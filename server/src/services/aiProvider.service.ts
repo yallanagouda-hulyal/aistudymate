@@ -39,6 +39,24 @@ export const AISummaryOutputSchema = z.object({
 
 export type AISummaryOutput = z.infer<typeof AISummaryOutputSchema>;
 
+// Phase 7 Quiz Output Schemas
+export const AIQuizQuestionSchema = z.object({
+  questionText: z.string().min(5),
+  options: z.array(z.string().min(1)).length(4), // exactly 4 options
+  correctOptionIndex: z.number().int().min(0).max(3), // exactly one correct index (0, 1, 2, or 3)
+  explanation: z.string().min(5),
+  sourcePageNumber: z.number().int().min(1),
+  difficulty: z.enum(['easy', 'medium', 'hard']).optional().default('medium'),
+});
+
+export const AIQuizOutputSchema = z.object({
+  title: z.string().min(3),
+  questions: z.array(AIQuizQuestionSchema).min(1),
+});
+
+export type AIQuizQuestion = z.infer<typeof AIQuizQuestionSchema>;
+export type AIQuizOutput = z.infer<typeof AIQuizOutputSchema>;
+
 export interface GenerationUsageResult {
   inputTokens: number;
   outputTokens: number;
@@ -372,6 +390,202 @@ Rules:
   }
 
   /**
+   * Generate Quiz (MCQ) questions strictly from extracted page text
+   */
+  public static async generateQuiz(params: {
+    documentTitle: string;
+    pages: Array<{ pageNumber: number; text: string }>;
+    numQuestions: 5 | 10 | 15 | 20;
+    difficulty: 'easy' | 'medium' | 'hard' | 'mixed';
+    targetExam?: string;
+    customFocus?: string;
+  }): Promise<{ output: AIQuizOutput; usage: GenerationUsageResult }> {
+    const isMock = env.AI_MOCK_MODE;
+
+    if (!isMock && !this.isConfigured()) {
+      const providerName = env.AI_PROVIDER === 'gemini' ? 'Gemini' : 'OpenAI';
+      const keyName = env.AI_PROVIDER === 'gemini' ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY';
+      const err: any = new Error(
+        `${providerName} API key is not configured. Please set ${keyName} in server/.env to enable live AI generation.`
+      );
+      err.statusCode = 503;
+      throw err;
+    }
+
+    if (isMock) {
+      return this.generateMockQuiz(params);
+    }
+
+    const availablePageNumbers = params.pages.map((p) => p.pageNumber);
+    const sourceTextWithPages = params.pages
+      .map((p) => `[PAGE ${p.pageNumber}]\n${p.text}`)
+      .join('\n\n')
+      .slice(0, env.AI_MAX_INPUT_TOKENS * 4);
+
+    const exam = (params.targetExam || 'Competitive Exams').toUpperCase();
+
+    const systemPrompt = `You are an expert assessment developer and question setter for Indian competitive examinations (${exam}).
+Generate exactly ${params.numQuestions} Multiple Choice Questions (MCQs) strictly grounded in the provided document text chunks.
+Source Document: "${params.documentTitle}"
+Target Difficulty: ${params.difficulty}
+${params.customFocus ? `Focus Topic: ${params.customFocus}` : ''}
+
+Strict Grounding & Formatting Rules:
+1. ONLY formulate questions whose facts are explicitly stated in the source text under the [PAGE N] headers. Do NOT invent outside facts.
+2. Every question must have EXACTLY 4 distinct plausible options (index 0, 1, 2, 3).
+3. Do NOT create True/False or Yes/No questions.
+4. Exactly ONE option must be unequivocally correct based strictly on the text.
+5. "correctOptionIndex" must be the integer index (0, 1, 2, or 3) of the correct answer.
+6. Provide a thorough "explanation" explaining why the correct option is right and citing the source text.
+7. "sourcePageNumber" must be the integer page number from the [PAGE N] header where the fact is found. Do NOT invent page numbers.
+8. Output valid JSON adhering to this schema:
+{
+  "title": "Descriptive Quiz Title",
+  "questions": [
+    {
+      "questionText": "What is ...?",
+      "options": ["Option A", "Option B", "Option C", "Option D"],
+      "correctOptionIndex": 0,
+      "explanation": "Explanation citing text on page N...",
+      "sourcePageNumber": 1,
+      "difficulty": "medium"
+    }
+  ]
+}`;
+
+    if (env.AI_PROVIDER === 'gemini') {
+      const response = await this.executeGeminiGeneration(
+        `${systemPrompt}\n\nSource Text:\n\n${sourceTextWithPages}`,
+        { maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS, temperature: 0.2 }
+      );
+
+      const raw = response.text || '{}';
+      const parsed = this.parseJsonSafely(raw);
+      const validated = AIQuizOutputSchema.parse(parsed);
+
+      const postProcessed = this.validateAndSanitizeQuizQuestions(
+        validated,
+        availablePageNumbers,
+        params.numQuestions
+      );
+
+      const inputTokens =
+        response.usageMetadata?.promptTokenCount || Math.round(sourceTextWithPages.length / 4);
+      const outputTokens =
+        response.usageMetadata?.candidatesTokenCount || Math.round(raw.length / 4);
+      const totalTokens = response.usageMetadata?.totalTokenCount || inputTokens + outputTokens;
+      const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+      return {
+        output: postProcessed,
+        usage: { inputTokens, outputTokens, totalTokens, estimatedCost },
+      };
+    } else {
+      const client = this.getOpenAIClient();
+      const model = env.AI_MODEL || 'gpt-4o-mini';
+
+      const response = await client.chat.completions.create({
+        model,
+        response_format: { type: 'json_object' },
+        messages: [
+          { role: 'system', content: systemPrompt },
+          { role: 'user', content: `Source Text:\n\n${sourceTextWithPages}` },
+        ],
+        temperature: 0.2,
+        max_tokens: env.AI_MAX_OUTPUT_TOKENS,
+      });
+
+      const raw = response.choices[0]?.message?.content || '{}';
+      const parsed = this.parseJsonSafely(raw);
+      const validated = AIQuizOutputSchema.parse(parsed);
+
+      const postProcessed = this.validateAndSanitizeQuizQuestions(
+        validated,
+        availablePageNumbers,
+        params.numQuestions
+      );
+
+      const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
+      const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
+      const totalTokens = response.usage?.total_tokens || inputTokens + outputTokens;
+      const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+      return {
+        output: postProcessed,
+        usage: { inputTokens, outputTokens, totalTokens, estimatedCost },
+      };
+    }
+  }
+
+  /**
+   * Validate, deduplicate and sanitize generated quiz questions
+   */
+  public static validateAndSanitizeQuizQuestions(
+    rawQuiz: AIQuizOutput,
+    validPageNumbers: number[],
+    requestedCount: number
+  ): AIQuizOutput {
+    const validPagesSet = new Set(validPageNumbers);
+    const fallbackPage = validPageNumbers.length > 0 ? validPageNumbers[0] : 1;
+    const seenQuestions = new Set<string>();
+    const sanitizedQuestions: AIQuizQuestion[] = [];
+
+    for (const q of rawQuiz.questions) {
+      const normText = q.questionText.trim().toLowerCase();
+      if (!normText || seenQuestions.has(normText)) {
+        continue;
+      }
+
+      // Check options: must have exactly 4 items
+      if (!Array.isArray(q.options) || q.options.length !== 4) {
+        continue;
+      }
+      const uniqueOptions = new Set(q.options.map((o) => o.trim().toLowerCase()));
+      if (uniqueOptions.size < 3) {
+        continue; // reject duplicate options
+      }
+
+      // Check correctOptionIndex
+      if (
+        typeof q.correctOptionIndex !== 'number' ||
+        q.correctOptionIndex < 0 ||
+        q.correctOptionIndex > 3 ||
+        !Number.isInteger(q.correctOptionIndex)
+      ) {
+        continue;
+      }
+
+      let pageNum = q.sourcePageNumber;
+      if (!validPagesSet.has(pageNum)) {
+        pageNum = fallbackPage;
+      }
+
+      seenQuestions.add(normText);
+      sanitizedQuestions.push({
+        questionText: q.questionText.trim(),
+        options: q.options.map((o) => o.trim()),
+        correctOptionIndex: q.correctOptionIndex,
+        explanation: q.explanation.trim() || `Based on document context on Page ${pageNum}.`,
+        sourcePageNumber: pageNum,
+        difficulty: q.difficulty || 'medium',
+      });
+
+      if (sanitizedQuestions.length >= requestedCount) {
+        break;
+      }
+    }
+
+    if (sanitizedQuestions.length === 0) {
+      throw new Error('AI output did not contain valid MCQ questions adhering to quiz criteria.');
+    }
+
+    return {
+      title: rawQuiz.title?.trim() || 'AI Practice Quiz',
+      questions: sanitizedQuestions,
+    };
+  }
+
+  /**
    * Deterministic mock note generator for testing and offline development
    */
   public static generateMockNotes(params: {
@@ -489,6 +703,66 @@ Rules:
         content: summaryContent,
         keyTakeaways,
         pageReferences: pageRefs,
+      },
+      usage: {
+        inputTokens,
+        outputTokens,
+        totalTokens,
+        estimatedCost,
+      },
+    };
+  }
+
+  /**
+   * Deterministic mock quiz generator for testing and offline development
+   */
+  public static generateMockQuiz(params: {
+    documentTitle: string;
+    pages: Array<{ pageNumber: number; text: string }>;
+    numQuestions: 5 | 10 | 15 | 20;
+    difficulty: 'easy' | 'medium' | 'hard' | 'mixed';
+    targetExam?: string;
+  }): { output: AIQuizOutput; usage: GenerationUsageResult } {
+    const pageNumbers = params.pages.map((p) => p.pageNumber);
+    const pageRefs = pageNumbers.length > 0 ? pageNumbers : [1];
+    const examTitle = (params.targetExam || 'Competitive Exam').toUpperCase();
+
+    const questions: AIQuizQuestion[] = [];
+    const count = params.numQuestions || 5;
+
+    for (let i = 1; i <= count; i++) {
+      const pageNum = pageRefs[(i - 1) % pageRefs.length];
+      questions.push({
+        questionText: `Based on Page ${pageNum} of ${params.documentTitle}, which of the following statements is accurate regarding key exam concept ${i}?`,
+        options: [
+          `Key concept ${i} represents the primary statutory principle defined on Page ${pageNum}.`,
+          `Key concept ${i} was revoked under historical administrative amendments.`,
+          `Key concept ${i} is exclusively applicable to non-governmental entities.`,
+          `Key concept ${i} applies solely during emergency sessions of parliament.`,
+        ],
+        correctOptionIndex: 0,
+        explanation: `According to the source document on Page ${pageNum}, concept ${i} is established as a core statutory principle for ${examTitle}.`,
+        sourcePageNumber: pageNum,
+        difficulty:
+          params.difficulty === 'mixed'
+            ? i % 3 === 0
+              ? 'hard'
+              : i % 2 === 0
+              ? 'medium'
+              : 'easy'
+            : params.difficulty,
+      });
+    }
+
+    const inputTokens = 800;
+    const outputTokens = 450;
+    const totalTokens = inputTokens + outputTokens;
+    const estimatedCost = this.calculateCost(inputTokens, outputTokens);
+
+    return {
+      output: {
+        title: `${params.documentTitle} - ${examTitle} Practice Quiz`,
+        questions,
       },
       usage: {
         inputTokens,

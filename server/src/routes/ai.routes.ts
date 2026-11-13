@@ -20,6 +20,14 @@ router.get('/summaries', AIController.listSummaries);
 router.get('/summaries/:id', AIController.getSummaryById);
 router.delete('/summaries/:id', AIController.deleteSummary);
 
+// Quizzes Endpoints
+router.post('/quizzes/generate', AIController.generateQuiz);
+router.get('/quizzes', AIController.listQuizzes);
+router.get('/quizzes/:id', AIController.getQuizById);
+router.post('/quizzes/:id/submit', AIController.submitQuizAttempt);
+router.get('/quizzes/:id/attempts', AIController.listQuizAttempts);
+router.delete('/quizzes/:id', AIController.deleteQuiz);
+
 // Job Polling Endpoint
 router.get('/jobs/:jobId', AIController.getJobStatus);
 

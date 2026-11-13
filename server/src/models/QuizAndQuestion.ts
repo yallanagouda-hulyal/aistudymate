@@ -92,51 +92,7 @@ const studyPackSchema = new Schema<IStudyPack>(
 
 export const StudyPack = mongoose.model<IStudyPack>('StudyPack', studyPackSchema);
 
-export type QuizStatus = 'in_progress' | 'completed' | 'abandoned';
-
-export interface IQuizAttempt extends MongooseDocument {
-  userId: mongoose.Types.ObjectId;
-  studyPackId?: mongoose.Types.ObjectId;
-  examCode: string;
-  totalQuestions: number;
-  correctAnswers: number;
-  incorrectAnswers: number;
-  unansweredCount: number;
-  scorePercentage: number;
-  timeSpentSeconds: number;
-  status: QuizStatus;
-  negativeMarkingPerIncorrect: number; // e.g. 0.25 or 0.50 for competitive exams
-  startedAt: Date;
-  completedAt?: Date;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-const quizAttemptSchema = new Schema<IQuizAttempt>(
-  {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
-    studyPackId: { type: Schema.Types.ObjectId, ref: 'StudyPack', index: true },
-    examCode: { type: String, default: 'ssc', index: true },
-    totalQuestions: { type: Number, required: true },
-    correctAnswers: { type: Number, default: 0 },
-    incorrectAnswers: { type: Number, default: 0 },
-    unansweredCount: { type: Number, default: 0 },
-    scorePercentage: { type: Number, default: 0 },
-    timeSpentSeconds: { type: Number, default: 0 },
-    status: {
-      type: String,
-      enum: ['in_progress', 'completed', 'abandoned'],
-      default: 'in_progress',
-      index: true,
-    },
-    negativeMarkingPerIncorrect: { type: Number, default: 0 },
-    startedAt: { type: Date, default: Date.now },
-    completedAt: { type: Date },
-  },
-  { timestamps: true }
-);
-
-export const QuizAttempt = mongoose.model<IQuizAttempt>('QuizAttempt', quizAttemptSchema);
+export { QuizAttempt, IQuizAttempt } from './Quiz.js';
 
 export interface IQuizResponse extends MongooseDocument {
   attemptId: mongoose.Types.ObjectId;

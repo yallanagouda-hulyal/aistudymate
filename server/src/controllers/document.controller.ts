@@ -23,6 +23,7 @@ export class DocumentController {
     delete raw.storagePath;
     delete raw.storedFileName;
     delete raw.extractedText;
+    delete raw.isDeleting;
     delete raw.__v;
 
     const safeDoc: Record<string, unknown> = {
@@ -113,7 +114,10 @@ export class DocumentController {
     try {
       const studentId = req.student!._id;
 
-      const documents = await DocumentModel.find({ studentId })
+      const documents = await DocumentModel.find({
+        studentId,
+        isDeleting: { $ne: true },
+      })
         .select('_id originalFileName fileSize pageCount processingStatus createdAt updatedAt')
         .sort({ createdAt: -1 });
 
@@ -144,7 +148,11 @@ export class DocumentController {
       const { id } = req.params;
       const studentId = req.student!._id;
 
-      const document = await DocumentModel.findOne({ _id: id, studentId }).select(
+      const document = await DocumentModel.findOne({
+        _id: id,
+        studentId,
+        isDeleting: { $ne: true },
+      }).select(
         '_id originalFileName fileSize pageCount processingStatus pageMetadata contentHash createdAt updatedAt'
       );
 
@@ -186,7 +194,11 @@ export class DocumentController {
       const { id } = req.params;
       const studentId = req.student!._id;
 
-      const document = await DocumentModel.findOne({ _id: id, studentId });
+      const document = await DocumentModel.findOne({
+        _id: id,
+        studentId,
+        isDeleting: { $ne: true },
+      }).select('_id originalFileName storagePath');
 
       if (!document || !document.storagePath) {
         res.status(404).json({

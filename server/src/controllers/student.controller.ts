@@ -24,7 +24,7 @@ export class StudentController {
         quizAttemptsCount,
         completedAttempts,
       ] = await Promise.all([
-        DocumentModel.countDocuments({ studentId }),
+        DocumentModel.countDocuments({ studentId, isDeleting: { $ne: true } }),
         Note.countDocuments({ studentId }),
         Summary.countDocuments({ studentId }),
         QuizAttempt.countDocuments({ studentId }),
@@ -94,6 +94,7 @@ export class StudentController {
       // Add recent documents if any
       const recentDocs = await DocumentModel.find({
         studentId,
+        isDeleting: { $ne: true },
       })
         .select('originalFileName createdAt pageCount')
         .sort({ createdAt: -1 })

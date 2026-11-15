@@ -1,10 +1,11 @@
 import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { AIJob, IAIJob, AIJobType, IAIJobConfiguration, AIErrorCategory } from '../models/AIJob.js';
-import { DocumentModel, DocumentPage } from '../models/Document.js';
+import { DocumentModel } from '../models/Document.js';
 import { Note, Summary } from '../models/NoteAndSummary.js';
 import { Quiz } from '../models/Quiz.js';
 import { AIProviderService } from './aiProvider.service.js';
+import { DocumentProcessingService } from './document.service.js';
 import { env } from '../config/env.js';
 import { sanitizeErrorMessage } from '../utils/sanitizer.js';
 
@@ -124,6 +125,7 @@ export class AIJobProcessorService {
       'OpenAI API key is not configured',
       'Gemini API key is not configured',
       'Associated study document no longer exists',
+      'Job cancelled because the associated study document was deleted',
       'No selectable text found in the selected page range',
       'Insufficient source content to generate accurate',
       'Invalid question count',
@@ -175,11 +177,12 @@ export class AIJobProcessorService {
   }): Promise<{ job: IAIJob; isDuplicate: boolean }> {
     const { studentId, documentId, jobType, configuration } = params;
 
-    // 1. Verify Document exists and belongs to this student
+    // 1. Verify Document exists, is not being deleted, and belongs to this student
     const document = await DocumentModel.findOne({
       _id: documentId,
       studentId,
-    });
+      isDeleting: { $ne: true },
+    }).select('_id pageCount originalFileName');
 
     if (!document) {
       const err: any = new Error('Document not found or you do not have permission to access it.');
@@ -217,6 +220,12 @@ export class AIJobProcessorService {
 
     // 3. Recover any expired stale jobs before checking for existing active jobs
     await this.recoverStaleJobs();
+    await DocumentProcessingService.recoverInterruptedDeletions().catch((err) => {
+      console.warn(
+        '[AIJobProcessor] Interrupted document deletion recovery warning:',
+        sanitizeErrorMessage(err)
+      );
+    });
 
     // 4. Prevent duplicate active jobs for identical student, document and jobType
     const existingActive = await AIJob.findOne({
@@ -688,6 +697,150 @@ export class AIJobProcessorService {
     }
   }
 
+  /**
+   * Verify immediately before persisting a generated resource that:
+   * 1. The worker still holds the active `claimToken` and the job is in `'processing'` state.
+   * 2. The source `Document` still exists for this student and is not marked `isDeleting: true`.
+   * If the document was deleted while the worker was executing, atomically cancel the job and abort persistence.
+   */
+  public static async verifyJobAndDocumentForPersistence(params: {
+    jobId: string | mongoose.Types.ObjectId;
+    claimToken: string;
+    documentId: string | mongoose.Types.ObjectId;
+    studentId: string | mongoose.Types.ObjectId;
+  }): Promise<boolean> {
+    const { jobId, claimToken, documentId, studentId } = params;
+
+    const currentJobState = await AIJob.findOne({
+      _id: jobId,
+      status: 'processing',
+      claimToken,
+    })
+      .select('_id')
+      .lean();
+
+    if (!currentJobState) {
+      return false;
+    }
+
+    const activeDocument = await DocumentModel.findOne({
+      _id: documentId,
+      studentId,
+      isDeleting: { $ne: true },
+    })
+      .select('_id')
+      .lean();
+
+    if (!activeDocument) {
+      await AIJob.findOneAndUpdate(
+        {
+          _id: jobId,
+          status: 'processing',
+          claimToken,
+        },
+        {
+          $set: {
+            status: 'failed',
+            lastErrorCategory: 'permanent',
+            errorMessage: 'Job cancelled because the associated study document was deleted.',
+            claimedBy: null,
+            claimToken: null,
+            leaseExpiresAt: null,
+            nextRetryAt: null,
+          },
+        }
+      );
+      return false;
+    }
+
+    return true;
+  }
+
+  /**
+   * Complete a job after persisting its resource while guarding against concurrent document deletion
+   * during the upsert window. If the source document was deleted before job completion, rolls back
+   * the newly created uncommitted resource and ensures the job is not marked completed.
+   */
+  private static async finalizePersistedResourceWithDocumentGuard(params: {
+    jobId: string;
+    claimToken: string;
+    documentId: mongoose.Types.ObjectId;
+    studentId: mongoose.Types.ObjectId;
+    resourceId: mongoose.Types.ObjectId;
+    rollbackResource: () => Promise<unknown>;
+    usage: {
+      inputTokens: number;
+      outputTokens: number;
+      estimatedCost: number;
+    };
+  }): Promise<IAIJob | null> {
+    const {
+      jobId,
+      claimToken,
+      documentId,
+      studentId,
+      resourceId,
+      rollbackResource,
+      usage,
+    } = params;
+
+    const docBeforeComplete = await DocumentModel.findOne({
+      _id: documentId,
+      studentId,
+      isDeleting: { $ne: true },
+    })
+      .select('_id')
+      .lean();
+
+    if (!docBeforeComplete) {
+      await rollbackResource();
+      await AIJob.findOneAndUpdate(
+        {
+          _id: jobId,
+          status: 'processing',
+          claimToken,
+        },
+        {
+          $set: {
+            status: 'failed',
+            lastErrorCategory: 'permanent',
+            errorMessage: 'Job cancelled because the associated study document was deleted.',
+            claimedBy: null,
+            claimToken: null,
+            leaseExpiresAt: null,
+            nextRetryAt: null,
+          },
+        }
+      );
+      return null;
+    }
+
+    const completedJob = await this.completeJobWithOwnership({
+      jobId,
+      claimToken,
+      resultId: resourceId,
+      usage,
+    });
+
+    if (!completedJob) {
+      // Check if completion failed because the document was deleted concurrently
+      const docStillExists = await DocumentModel.findOne({
+        _id: documentId,
+        studentId,
+        isDeleting: { $ne: true },
+      })
+        .select('_id')
+        .lean();
+
+      if (!docStillExists) {
+        await rollbackResource();
+      }
+      return null;
+    }
+
+    return completedJob;
+  }
+
   private static async runClaimedJobInternal(
     claimed: ClaimedJobContext,
     options?: ProcessJobOptions
@@ -718,48 +871,25 @@ export class AIJobProcessorService {
     }
 
     try {
-      // 1. Fetch document and page chunks
-      const document = await DocumentModel.findById(job.documentId);
+      // 1. Fetch document metadata without loading duplicate full-document extractedText into memory
+      const document = await DocumentModel.findOne({
+        _id: job.documentId,
+        studentId: job.studentId,
+        isDeleting: { $ne: true },
+      }).select('-extractedText');
+
       if (!document) {
         const notFoundErr: any = new Error('Associated study document no longer exists.');
         notFoundErr.isPermanent = true;
         throw notFoundErr;
       }
 
-      // 2. Extract targeted page text chunks
-      const pageQuery: Record<string, unknown> = { documentId: document._id };
-      const { pageRange } = job.configuration;
-
-      if (pageRange && !pageRange.allPages && pageRange.startPage && pageRange.endPage) {
-        pageQuery.pageNumber = {
-          $gte: pageRange.startPage,
-          $lte: pageRange.endPage,
-        };
-      }
-
-      const pageDocs = await DocumentPage.find(pageQuery).sort({ pageNumber: 1 });
-
-      let pages: Array<{ pageNumber: number; text: string }> = [];
-
-      if (pageDocs && pageDocs.length > 0) {
-        pages = pageDocs.map((p) => ({
-          pageNumber: p.pageNumber,
-          text: p.cleanedText || p.rawText,
-        }));
-      } else if (document.extractedText) {
-        if (pageRange && !pageRange.allPages && pageRange.startPage && pageRange.endPage) {
-          const validStart = Math.max(1, pageRange.startPage);
-          const validEnd = Math.min(document.pageCount || 1, pageRange.endPage);
-          pages = [{ pageNumber: validStart, text: document.extractedText }];
-          if (validEnd > validStart) {
-            for (let pNum = validStart + 1; pNum <= validEnd; pNum++) {
-              pages.push({ pageNumber: pNum, text: document.extractedText });
-            }
-          }
-        } else {
-          pages = [{ pageNumber: 1, text: document.extractedText }];
-        }
-      }
+      // 2. Read canonical cleaned page text chunks (`DocumentPage.cleanedText`)
+      const pages = await DocumentProcessingService.getCanonicalPagesForAI({
+        documentId: document._id,
+        pageCount: document.pageCount,
+        pageRange: job.configuration.pageRange,
+      });
 
       if (pages.length === 0 || pages.every((p) => !p.text || p.text.trim().length === 0)) {
         const emptyErr: any = new Error('No selectable text found in the selected page range.');
@@ -781,7 +911,7 @@ export class AIJobProcessorService {
         return null;
       }
 
-      // 3. Dispatch to AI Provider Service and persist idempotently
+      // 3. Dispatch to AI Provider Service and persist idempotently with document-existence & claimToken guards
       if (job.jobType === 'notes') {
         const noteType = job.configuration.noteType || 'detailed';
         const targetExam = job.configuration.targetExam || 'Competitive Exams';
@@ -808,13 +938,14 @@ export class AIJobProcessorService {
           await options.onBeforeComplete(claimed);
         }
 
-        // Verify ownership right before creating the Note document
-        const currentJobState = await AIJob.findOne({
-          _id: job._id,
-          status: 'processing',
+        // Verify ownership AND source document existence right before creating the Note document
+        const canPersist = await this.verifyJobAndDocumentForPersistence({
+          jobId: job._id,
           claimToken,
+          documentId: document._id,
+          studentId: job.studentId,
         });
-        if (!currentJobState) {
+        if (!canPersist) {
           return null;
         }
 
@@ -840,14 +971,15 @@ export class AIJobProcessorService {
           { upsert: true, new: true }
         );
 
-        const completedJob = await this.completeJobWithOwnership({
+        return await this.finalizePersistedResourceWithDocumentGuard({
           jobId,
           claimToken,
-          resultId: note._id as mongoose.Types.ObjectId,
+          documentId: document._id as mongoose.Types.ObjectId,
+          studentId: job.studentId,
+          resourceId: note._id as mongoose.Types.ObjectId,
+          rollbackResource: () => Note.deleteOne({ _id: note._id, sourceJobId: job._id }),
           usage,
         });
-
-        return completedJob;
       } else if (job.jobType === 'summary') {
         const summaryType = job.configuration.summaryType || 'short';
         const targetExam = job.configuration.targetExam || 'Competitive Exams';
@@ -873,12 +1005,13 @@ export class AIJobProcessorService {
           await options.onBeforeComplete(claimed);
         }
 
-        const currentJobState = await AIJob.findOne({
-          _id: job._id,
-          status: 'processing',
+        const canPersist = await this.verifyJobAndDocumentForPersistence({
+          jobId: job._id,
           claimToken,
+          documentId: document._id,
+          studentId: job.studentId,
         });
-        if (!currentJobState) {
+        if (!canPersist) {
           return null;
         }
 
@@ -902,14 +1035,15 @@ export class AIJobProcessorService {
           { upsert: true, new: true }
         );
 
-        const completedJob = await this.completeJobWithOwnership({
+        return await this.finalizePersistedResourceWithDocumentGuard({
           jobId,
           claimToken,
-          resultId: summary._id as mongoose.Types.ObjectId,
+          documentId: document._id as mongoose.Types.ObjectId,
+          studentId: job.studentId,
+          resourceId: summary._id as mongoose.Types.ObjectId,
+          rollbackResource: () => Summary.deleteOne({ _id: summary._id, sourceJobId: job._id }),
           usage,
         });
-
-        return completedJob;
       } else if (job.jobType === 'quiz') {
         const numQuestions = (job.configuration.numQuestions as 5 | 10 | 15 | 20) || 10;
         const difficulty = job.configuration.difficulty || 'medium';
@@ -938,12 +1072,13 @@ export class AIJobProcessorService {
           await options.onBeforeComplete(claimed);
         }
 
-        const currentJobState = await AIJob.findOne({
-          _id: job._id,
-          status: 'processing',
+        const canPersist = await this.verifyJobAndDocumentForPersistence({
+          jobId: job._id,
           claimToken,
+          documentId: document._id,
+          studentId: job.studentId,
         });
-        if (!currentJobState) {
+        if (!canPersist) {
           return null;
         }
 
@@ -969,14 +1104,15 @@ export class AIJobProcessorService {
           { upsert: true, new: true }
         );
 
-        const completedJob = await this.completeJobWithOwnership({
+        return await this.finalizePersistedResourceWithDocumentGuard({
           jobId,
           claimToken,
-          resultId: quiz._id as mongoose.Types.ObjectId,
+          documentId: document._id as mongoose.Types.ObjectId,
+          studentId: job.studentId,
+          resourceId: quiz._id as mongoose.Types.ObjectId,
+          rollbackResource: () => Quiz.deleteOne({ _id: quiz._id, sourceJobId: job._id }),
           usage,
         });
-
-        return completedJob;
       }
 
       const unsupportedErr: any = new Error(`Unsupported AI job type: ${job.jobType}`);
@@ -1134,6 +1270,12 @@ export class AIJobProcessorService {
     }
 
     await this.recoverStaleJobs();
+    await DocumentProcessingService.recoverInterruptedDeletions().catch((err) => {
+      console.warn(
+        '[AIJobProcessor] Interrupted document deletion recovery warning:',
+        sanitizeErrorMessage(err)
+      );
+    });
 
     if (this.shuttingDown) {
       return false;

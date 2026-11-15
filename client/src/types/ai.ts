@@ -53,7 +53,7 @@ export interface NoteItem {
     _id: string;
     originalFileName: string;
     pageCount: number;
-  } | string;
+  } | string | null;
   title: string;
   noteType: NoteType;
   content: string;
@@ -73,7 +73,7 @@ export interface SummaryItem {
     _id: string;
     originalFileName: string;
     pageCount: number;
-  } | string;
+  } | string | null;
   title: string;
   summaryType: SummaryType;
   content: string;
@@ -156,11 +156,11 @@ export interface QuizQuestionItem {
 export interface QuizItem {
   _id: string;
   studentId: string;
-  documentId: {
+  documentId?: {
     _id: string;
     originalFileName: string;
     pageCount: number;
-  } | string;
+  } | string | null;
   title: string;
   numQuestions: number;
   difficulty: QuizDifficulty;
@@ -184,7 +184,7 @@ export interface QuizAttemptItem {
   _id: string;
   studentId: string;
   quizId: string;
-  documentId?: string;
+  documentId?: string | null;
   answers: Array<{
     questionIndex: number;
     questionId?: string;

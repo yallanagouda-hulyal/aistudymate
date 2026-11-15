@@ -21,6 +21,7 @@ export interface IDocument extends MongooseDocument {
   pageMetadata: IPageMetadata[];
   mimeType: string;
   processingStatus: ProcessingStatus;
+  isDeleting?: boolean;
   contentHash: string; // SHA-256 for integrity and deduplication
   errorMessage?: string;
   createdAt: Date;
@@ -86,6 +87,11 @@ const documentSchema = new Schema<IDocument>(
       default: 'ready',
       index: true,
     },
+    isDeleting: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
     contentHash: {
       type: String,
       required: true,
@@ -102,6 +108,7 @@ const documentSchema = new Schema<IDocument>(
         delete ret.storagePath;
         delete ret.storedFileName;
         delete ret.extractedText;
+        delete ret.isDeleting;
         delete ret.__v;
         return ret;
       },
@@ -114,11 +121,11 @@ documentSchema.index({ studentId: 1, contentHash: 1 });
 
 export const DocumentModel = mongoose.model<IDocument>('Document', documentSchema);
 
-// Retain DocumentPage model for page-level AI chunk queries
+// Retain DocumentPage model for page-level AI chunk queries (canonical cleanedText storage)
 export interface IDocumentPage extends MongooseDocument {
   documentId: mongoose.Types.ObjectId;
   pageNumber: number;
-  rawText: string;
+  rawText?: string;
   cleanedText: string;
   wordCount: number;
   tokenEstimate: number;
@@ -138,7 +145,7 @@ const documentPageSchema = new Schema<IDocumentPage>(
     },
     rawText: {
       type: String,
-      required: true,
+      default: '',
     },
     cleanedText: {
       type: String,

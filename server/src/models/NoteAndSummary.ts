@@ -11,7 +11,7 @@ export type NoteType =
 export interface INote extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
-  documentId?: mongoose.Types.ObjectId;
+  documentId?: mongoose.Types.ObjectId | null;
   sourceJobId?: mongoose.Types.ObjectId;
   title: string;
   noteType: NoteType;
@@ -39,7 +39,7 @@ const noteSchema = new Schema<INote>(
       index: true,
       alias: 'userId',
     },
-    documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
+    documentId: { type: Schema.Types.ObjectId, ref: 'Document', default: null, index: true },
     sourceJobId: { type: Schema.Types.ObjectId, ref: 'AIJob', default: null },
     title: { type: String, required: true, trim: true },
     noteType: {
@@ -91,7 +91,7 @@ export type SummaryType =
 export interface ISummary extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
-  documentId?: mongoose.Types.ObjectId;
+  documentId?: mongoose.Types.ObjectId | null;
   sourceJobId?: mongoose.Types.ObjectId;
   title: string;
   summaryType: SummaryType;
@@ -115,7 +115,7 @@ const summarySchema = new Schema<ISummary>(
       index: true,
       alias: 'userId',
     },
-    documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
+    documentId: { type: Schema.Types.ObjectId, ref: 'Document', default: null, index: true },
     sourceJobId: { type: Schema.Types.ObjectId, ref: 'AIJob', default: null },
     title: { type: String, required: true, trim: true },
     summaryType: {
@@ -168,7 +168,7 @@ export interface IMindMap extends MongooseDocument {
 const mindMapSchema = new Schema<IMindMap>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'Student', required: true, index: true },
-    documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
+    documentId: { type: Schema.Types.ObjectId, ref: 'Document', default: null, index: true },
     title: { type: String, required: true, trim: true },
     examCode: { type: String, default: 'ssc', index: true },
     language: { type: String, enum: ['en', 'kn'], default: 'en' },
@@ -214,7 +214,7 @@ export interface IFlashcard extends MongooseDocument {
 const flashcardSchema = new Schema<IFlashcard>(
   {
     userId: { type: Schema.Types.ObjectId, ref: 'Student', required: true, index: true },
-    documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
+    documentId: { type: Schema.Types.ObjectId, ref: 'Document', default: null, index: true },
     deckName: { type: String, required: true, trim: true, index: true },
     frontQuestion: { type: String, required: true },
     backAnswer: { type: String, required: true },

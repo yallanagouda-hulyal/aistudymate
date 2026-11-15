@@ -16,7 +16,7 @@ export interface IQuizQuestion {
 export interface IQuiz extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId; // alias for studentId
-  documentId: mongoose.Types.ObjectId;
+  documentId?: mongoose.Types.ObjectId | null;
   sourceJobId?: mongoose.Types.ObjectId;
   title: string;
   numQuestions: number;
@@ -80,7 +80,7 @@ const quizSchema = new Schema<IQuiz>(
     documentId: {
       type: Schema.Types.ObjectId,
       ref: 'Document',
-      required: true,
+      default: null,
       index: true,
     },
     sourceJobId: {
@@ -141,7 +141,7 @@ export interface IQuizAttempt extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
   quizId: mongoose.Types.ObjectId;
-  documentId?: mongoose.Types.ObjectId;
+  documentId?: mongoose.Types.ObjectId | null;
   answers: IQuizAnswerSubmission[];
   totalQuestions: number;
   correctAnswers: number;
@@ -174,6 +174,7 @@ const quizAttemptSchema = new Schema<IQuizAttempt>(
     documentId: {
       type: Schema.Types.ObjectId,
       ref: 'Document',
+      default: null,
       index: true,
     },
     answers: [

@@ -19,6 +19,7 @@
     "test:reliability": "tsx src/tests/job-reliability.test.ts",
     "test:quality": "tsx src/tests/ai-quality.test.ts",
     "test:benchmark": "tsx src/tests/ai-benchmark.test.ts",
+    "test:integrity": "tsx src/tests/data-integrity.test.ts",
     "eval:benchmark": "tsx src/tests/ai-benchmark.test.ts"
   },
   "dependencies": {

@@ -6,7 +6,79 @@ import { z } from 'zod';
 dotenv.config();
 dotenv.config({ path: path.resolve(process.cwd(), 'server', '.env') });
 
-const envSchema = z.object({
+export const INSECURE_JWT_DEFAULTS = new Set([
+  'ai_studymate_default_jwt_secret_change_in_production',
+  'ai_studymate_super_secret_jwt_key_2026_development_only',
+  'secret',
+  'changeme',
+  'change_me',
+  'jwt_secret',
+  'password',
+  '123456',
+]);
+
+export const INSECURE_COOKIE_DEFAULTS = new Set([
+  'ai_studymate_default_cookie_secret_change_in_prod',
+  'ai_studymate_cookie_secret_key_2026',
+  'secret',
+  'changeme',
+  'change_me',
+  'cookie_secret',
+  'password',
+  '123456',
+]);
+
+function parseAndValidateOrigins(rawOrigin: string, nodeEnv: string, ctx: z.RefinementCtx): string[] {
+  const trimmedOrigins = rawOrigin
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
+  if (trimmedOrigins.length === 0) {
+    if (nodeEnv === 'production') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['CLIENT_ORIGIN'],
+        message: 'CLIENT_ORIGIN must contain at least one valid origin in production.',
+      });
+    }
+    return ['http://localhost:5173'];
+  }
+
+  for (const origin of trimmedOrigins) {
+    if (origin === '*') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['CLIENT_ORIGIN'],
+        message: "Wildcard origin '*' is not allowed when credentials (cookies) are enabled. Please specify explicit origin URLs.",
+      });
+      continue;
+    }
+
+    if (nodeEnv === 'production') {
+      try {
+        const parsedUrl = new URL(origin);
+        if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['CLIENT_ORIGIN'],
+            message: `Malformed origin '${origin}' in production. Only http:// or https:// origins are allowed.`,
+          });
+        }
+      } catch {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['CLIENT_ORIGIN'],
+          message: `Invalid origin URL '${origin}' in production. Must be a valid URL with protocol.`,
+        });
+      }
+    }
+  }
+
+  return trimmedOrigins;
+}
+
+export const baseEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.string().default('5000').transform((val) => parseInt(val, 10)),
   CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
@@ -26,11 +98,99 @@ const envSchema = z.object({
   MAX_PDF_PAGES: z.string().default('25').transform((val) => parseInt(val, 10)),
 });
 
-const parsed = envSchema.safeParse(process.env);
+export const envSchema = baseEnvSchema
+  .superRefine((data, ctx) => {
+    // 1. Validate CORS origins
+    parseAndValidateOrigins(data.CLIENT_ORIGIN, data.NODE_ENV, ctx);
 
-if (!parsed.success) {
-  console.error('❌ Invalid environment variables:', parsed.error.format());
+    // 2. Production secrets hardening
+    if (data.NODE_ENV === 'production') {
+      // Validate JWT_SECRET
+      const trimmedJwt = data.JWT_SECRET.trim();
+      if (!trimmedJwt) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['JWT_SECRET'],
+          message: 'JWT_SECRET is required and cannot be empty in production.',
+        });
+      } else if (INSECURE_JWT_DEFAULTS.has(trimmedJwt.toLowerCase())) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['JWT_SECRET'],
+          message: 'Insecure default JWT_SECRET cannot be used in production. Please set a unique, strong secret of at least 32 characters.',
+        });
+      } else if (trimmedJwt.length < 32) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['JWT_SECRET'],
+          message: 'JWT_SECRET must be at least 32 characters long in production.',
+        });
+      }
+
+      // Validate COOKIE_SECRET
+      const trimmedCookie = data.COOKIE_SECRET.trim();
+      if (!trimmedCookie) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['COOKIE_SECRET'],
+          message: 'COOKIE_SECRET is required and cannot be empty in production.',
+        });
+      } else if (INSECURE_COOKIE_DEFAULTS.has(trimmedCookie.toLowerCase())) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['COOKIE_SECRET'],
+          message: 'Insecure default COOKIE_SECRET cannot be used in production. Please set a unique, strong secret of at least 32 characters.',
+        });
+      } else if (trimmedCookie.length < 32) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['COOKIE_SECRET'],
+          message: 'COOKIE_SECRET must be at least 32 characters long in production.',
+        });
+      }
+    }
+  })
+  .transform((data) => {
+    const origins = data.CLIENT_ORIGIN.split(',')
+      .map((o) => o.trim())
+      .filter(Boolean);
+
+    return {
+      ...data,
+      ALLOWED_ORIGINS: origins.length > 0 ? origins : ['http://localhost:5173'],
+    };
+  });
+
+export type Env = z.infer<typeof envSchema>;
+
+export function validateEnvConfig(rawEnv: Record<string, string | undefined>): {
+  success: boolean;
+  data?: Env;
+  errors?: string[];
+} {
+  const result = envSchema.safeParse(rawEnv);
+  if (!result.success) {
+    const errorMessages = result.error.errors.map((err) => {
+      const field = err.path.join('.') || 'Environment';
+      return `${field}: ${err.message}`;
+    });
+    return {
+      success: false,
+      errors: errorMessages,
+    };
+  }
+  return {
+    success: true,
+    data: result.data,
+  };
+}
+
+const validation = validateEnvConfig(process.env);
+
+if (!validation.success) {
+  console.error('❌ Fatal Environment Configuration Error:');
+  validation.errors?.forEach((err) => console.error(`   - ${err}`));
   process.exit(1);
 }
 
-export const env = parsed.data;
+export const env = validation.data!;

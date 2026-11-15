@@ -5,6 +5,7 @@ import { Note, Summary } from '../models/NoteAndSummary.js';
 import { Quiz } from '../models/Quiz.js';
 import { AIProviderService } from './aiProvider.service.js';
 import { env } from '../config/env.js';
+import { sanitizeErrorMessage } from '../utils/sanitizer.js';
 
 export class AIJobProcessorService {
   /**
@@ -84,7 +85,7 @@ export class AIJobProcessorService {
       if (existingActive.status === 'pending') {
         setImmediate(() => {
           this.processJob(existingActive._id.toString()).catch((err) => {
-            console.error(`[AIJobProcessor] Resuming pending job ${existingActive._id}:`, err);
+            console.error(`[AIJobProcessor] Resuming pending job ${existingActive._id}:`, sanitizeErrorMessage(err));
           });
         });
       }
@@ -101,7 +102,7 @@ export class AIJobProcessorService {
         await existingActive.save();
         setImmediate(() => {
           this.processJob(existingActive._id.toString()).catch((err) => {
-            console.error(`[AIJobProcessor] Resuming stalled job ${existingActive._id}:`, err);
+            console.error(`[AIJobProcessor] Resuming stalled job ${existingActive._id}:`, sanitizeErrorMessage(err));
           });
         });
       }
@@ -124,7 +125,7 @@ export class AIJobProcessorService {
     // 5. Asynchronously trigger worker/processor without blocking HTTP response
     setImmediate(() => {
       this.processJob(job._id.toString()).catch((err) => {
-        console.error(`[AIJobProcessor] Job ${job._id} async processing failed:`, err);
+        console.error(`[AIJobProcessor] Job ${job._id} async processing failed:`, sanitizeErrorMessage(err));
       });
     });
 
@@ -310,8 +311,7 @@ export class AIJobProcessorService {
       throw new Error(`Unsupported AI job type: ${job.jobType}`);
     } catch (err: unknown) {
       job.attempts = (job.attempts || 0) + 1;
-      const rawMsg = err instanceof Error ? err.message : 'AI Generation failed.';
-      const sanitizedMsg = rawMsg.replace(/sk-[a-zA-Z0-9_-]+/g, '[REDACTED]');
+      const sanitizedMsg = sanitizeErrorMessage(err);
 
       if (
         job.attempts < job.maxAttempts &&
@@ -327,7 +327,7 @@ export class AIJobProcessorService {
         setTimeout(() => {
           if (mongoose.connection.readyState !== 1) return;
           AIJobProcessorService.processJob(job._id.toString()).catch((err) => {
-            console.error(`[AIJobProcessor] Scheduled retry for job ${job._id} failed:`, err);
+            console.error(`[AIJobProcessor] Scheduled retry for job ${job._id} failed:`, sanitizeErrorMessage(err));
           });
         }, retryDelay);
       } else {

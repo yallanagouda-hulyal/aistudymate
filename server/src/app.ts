@@ -9,16 +9,35 @@ import aiRouter from './routes/ai.routes.js';
 import { errorHandler } from './middlewares/errorHandler.js';
 import { env } from './config/env.js';
 
-export function createApp(): express.Application {
-  const app = express();
+export interface AppConfigOverride {
+  allowedOrigins?: string[];
+}
 
-  // Basic Security & Parsing Middlewares
+export function createApp(configOverride?: AppConfigOverride): express.Application {
+  const app = express();
+  const allowedOrigins = configOverride?.allowedOrigins || env.ALLOWED_ORIGINS;
+
+  // Basic Security & Parsing Middlewares with hardened CORS
   app.use(
     cors({
-      origin: env.CLIENT_ORIGIN,
+      origin: (origin, callback) => {
+        // Allow non-browser requests without Origin header (e.g., server-side, curl, test suites)
+        if (!origin) {
+          return callback(null, true);
+        }
+
+        // Match against explicit allowlist of origins
+        if (allowedOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+
+        // Reject unapproved browser origins by withholding Access-Control-Allow-Origin
+        return callback(null, false);
+      },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization'],
+      optionsSuccessStatus: 204,
     })
   );
 

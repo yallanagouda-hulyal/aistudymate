@@ -12,7 +12,8 @@
     "test:student": "tsx src/tests/student.test.ts",
     "test:document": "tsx src/tests/document.test.ts",
     "test:ai": "tsx src/tests/ai.test.ts",
-    "test:quiz": "tsx src/tests/quiz.test.ts"
+    "test:quiz": "tsx src/tests/quiz.test.ts",
+    "test:security": "tsx src/tests/security.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.2.0",

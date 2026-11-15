@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { env } from '../config/env.js';
+import { sanitizeSecretStrings } from '../utils/sanitizer.js';
 
 // Structured Output Zod Schemas
 export const AINoteOutputSchema = z.object({
@@ -157,7 +158,7 @@ export class AIProviderService {
             msg.includes('fetch failed') ||
             msg.includes('UNAVAILABLE');
 
-          console.warn(`[AIProvider] Gemini (${model}) attempt ${attempt} warning (status ${status}): ${msg}`);
+          console.warn(`[AIProvider] Gemini (${model}) attempt ${attempt} warning (status ${status}): ${sanitizeSecretStrings(msg)}`);
 
           if (isTransient && attempt < 2) {
             // Wait 1.5s before retrying same model

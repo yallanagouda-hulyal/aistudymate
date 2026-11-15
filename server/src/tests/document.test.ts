@@ -110,7 +110,10 @@ async function runDocumentIntegrationTests() {
         body.success === true &&
         body.data?.document?._id &&
         body.data.document.pageCount === 2 &&
-        body.data.document.processingStatus === 'ready';
+        body.data.document.processingStatus === 'ready' &&
+        !('storagePath' in body.data.document) &&
+        !('storedFileName' in body.data.document) &&
+        !('extractedText' in body.data.document);
 
       if (passed) {
         studentADocumentId = body.data.document._id;
@@ -363,7 +366,70 @@ async function runDocumentIntegrationTests() {
     }
 
     // -------------------------------------------------------------
-    // Test 12: Delete document and verify physical file cleanup
+    // Test 12: Prevent internal storagePath / storedFileName exposure across upload, list, detail & toJSON
+    // -------------------------------------------------------------
+    {
+      const [listRes, detailRes, dbDoc] = await Promise.all([
+        fetch(`${docUrl}`, { headers: { Cookie: cookieA } }),
+        fetch(`${docUrl}/${studentADocumentId}`, { headers: { Cookie: cookieA } }),
+        DocumentModel.findById(studentADocumentId),
+      ]);
+
+      const listBody: any = await listRes.json();
+      const detailBody: any = await detailRes.json();
+      const listedDoc = listBody.data?.documents?.find((d: any) => d._id === studentADocumentId);
+      const detailedDoc = detailBody.data?.document;
+      const serializedJson = dbDoc ? dbDoc.toJSON() : {};
+
+      const noLeakInList =
+        !!listedDoc &&
+        !('storagePath' in listedDoc) &&
+        !('storedFileName' in listedDoc) &&
+        !('extractedText' in listedDoc) &&
+        !JSON.stringify(listBody).includes('uploads');
+
+      const noLeakInDetail =
+        !!detailedDoc &&
+        !('storagePath' in detailedDoc) &&
+        !('storedFileName' in detailedDoc) &&
+        !('extractedText' in detailedDoc) &&
+        !JSON.stringify(detailBody).includes('uploads');
+
+      const noLeakInToJson =
+        !('storagePath' in serializedJson) &&
+        !('storedFileName' in serializedJson) &&
+        !('extractedText' in serializedJson);
+
+      const backendStillHasPath =
+        !!dbDoc && typeof dbDoc.storagePath === 'string' && dbDoc.storagePath.length > 0;
+
+      const passed = noLeakInList && noLeakInDetail && noLeakInToJson && backendStillHasPath;
+
+      results.push({
+        scenario: '12. Document list, detail, and toJSON never expose storagePath or storedFileName while backend retains internal access',
+        passed,
+        details: `noLeakList=${noLeakInList}, noLeakDetail=${noLeakInDetail}, noLeakToJson=${noLeakInToJson}, backendHasPath=${backendStillHasPath}`,
+      });
+    }
+
+    // -------------------------------------------------------------
+    // Test 13: Prevent Student B from downloading Student A's PDF file (HTTP 404)
+    // -------------------------------------------------------------
+    {
+      const resFileB = await fetch(`${docUrl}/${studentADocumentId}/file`, {
+        headers: { Cookie: cookieB },
+      });
+
+      const passed = resFileB.status === 404;
+      results.push({
+        scenario: '13. Prevent cross-student PDF file download (Student B gets HTTP 404 on /file)',
+        passed,
+        details: `GET /api/documents/:id/file by Student B returned status ${resFileB.status}`,
+      });
+    }
+
+    // -------------------------------------------------------------
+    // Test 14: Delete document and verify physical file cleanup
     // -------------------------------------------------------------
     {
       const res = await fetch(`${docUrl}/${studentADocumentId}`, {
@@ -384,7 +450,7 @@ async function runDocumentIntegrationTests() {
         !fileStillOnDisk;
 
       results.push({
-        scenario: '12. Delete document with cascade cleanup of DocumentPage and disk storage',
+        scenario: '14. Delete document with cascade cleanup of DocumentPage and disk storage',
         passed,
         details: passed
           ? 'MongoDB Document removed, DocumentPages removed, and physical disk file unlinked'

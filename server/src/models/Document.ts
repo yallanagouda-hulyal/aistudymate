@@ -97,10 +97,20 @@ const documentSchema = new Schema<IDocument>(
   },
   {
     timestamps: true,
+    toJSON: {
+      transform(_doc, ret: Record<string, unknown>) {
+        delete ret.storagePath;
+        delete ret.storedFileName;
+        delete ret.extractedText;
+        delete ret.__v;
+        return ret;
+      },
+    },
   }
 );
 
 documentSchema.index({ studentId: 1, createdAt: -1 });
+documentSchema.index({ studentId: 1, contentHash: 1 });
 
 export const DocumentModel = mongoose.model<IDocument>('Document', documentSchema);
 

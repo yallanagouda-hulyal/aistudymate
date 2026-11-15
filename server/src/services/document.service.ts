@@ -6,6 +6,7 @@ import path from 'path';
 import * as pdfParseModule from 'pdf-parse';
 import { DocumentModel, DocumentPage, IDocument, IPageMetadata } from '../models/Document.js';
 import { env } from '../config/env.js';
+import { sanitizeErrorMessage } from '../utils/sanitizer.js';
 
 export interface ParsedPdfResult {
   numpages: number;
@@ -313,7 +314,7 @@ export class DocumentProcessingService {
       }
     } catch (err: unknown) {
       // If file is already gone, continue deleting DB record
-      console.warn(`File ${doc.storagePath} could not be deleted from disk:`, err);
+      console.warn(`Document file (${doc.storedFileName}) could not be deleted from disk:`, sanitizeErrorMessage(err));
     }
 
     // 2. Delete DocumentPages

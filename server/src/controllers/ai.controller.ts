@@ -137,7 +137,7 @@ export class AIController {
 
       const job = await AIJob.findOne({
         _id: jobId,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       });
 
       if (!job) {
@@ -176,8 +176,8 @@ export class AIController {
       const student = req.student!;
       const { documentId } = req.query;
 
-      const filter: any = {
-        $or: [{ studentId: student._id }, { userId: student._id }],
+      const filter: Record<string, unknown> = {
+        studentId: student._id,
       };
 
       if (documentId && typeof documentId === 'string') {
@@ -215,7 +215,7 @@ export class AIController {
 
       const note = await Note.findOne({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       }).populate('documentId', 'originalFileName pageCount');
 
       if (!note) {
@@ -269,7 +269,7 @@ export class AIController {
 
       const note = await Note.findOne({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       });
 
       if (!note) {
@@ -324,7 +324,7 @@ export class AIController {
 
       const note = await Note.findOneAndDelete({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       });
 
       if (!note) {
@@ -361,8 +361,8 @@ export class AIController {
       const student = req.student!;
       const { documentId } = req.query;
 
-      const filter: any = {
-        $or: [{ studentId: student._id }, { userId: student._id }],
+      const filter: Record<string, unknown> = {
+        studentId: student._id,
       };
 
       if (documentId && typeof documentId === 'string') {
@@ -400,7 +400,7 @@ export class AIController {
 
       const summary = await Summary.findOne({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       }).populate('documentId', 'originalFileName pageCount');
 
       if (!summary) {
@@ -441,7 +441,7 @@ export class AIController {
 
       const summary = await Summary.findOneAndDelete({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       });
 
       if (!summary) {
@@ -538,8 +538,8 @@ export class AIController {
       const student = req.student!;
       const { documentId } = req.query;
 
-      const filter: any = {
-        $or: [{ studentId: student._id }, { userId: student._id }],
+      const filter: Record<string, unknown> = {
+        studentId: student._id,
       };
 
       if (documentId && typeof documentId === 'string') {
@@ -578,7 +578,7 @@ export class AIController {
 
       const quiz = await Quiz.findOne({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       }).populate('documentId', 'originalFileName pageCount');
 
       if (!quiz) {
@@ -599,7 +599,7 @@ export class AIController {
       if (req.query.includeAnswers === 'true') {
         const completedAttempt = await QuizAttempt.findOne({
           quizId: quiz._id,
-          $or: [{ studentId: student._id }, { userId: student._id }],
+          studentId: student._id,
           status: 'completed',
         });
         if (completedAttempt) {
@@ -655,7 +655,7 @@ export class AIController {
 
       const quiz = await Quiz.findOne({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       });
 
       if (!quiz) {
@@ -744,7 +744,7 @@ export class AIController {
 
       const quiz = await Quiz.findOne({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       });
 
       if (!quiz) {
@@ -760,7 +760,7 @@ export class AIController {
 
       const attempts = await QuizAttempt.find({
         quizId: quiz._id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       }).sort({ createdAt: -1 });
 
       res.status(200).json({
@@ -790,7 +790,7 @@ export class AIController {
 
       const quiz = await Quiz.findOneAndDelete({
         _id: id,
-        $or: [{ studentId: student._id }, { userId: student._id }],
+        studentId: student._id,
       });
 
       if (!quiz) {

@@ -7,6 +7,7 @@ import {
   loginSchema,
   onboardingSchema,
 } from '../validators/auth.validator.js';
+import { sanitizeErrorMessage } from '../utils/sanitizer.js';
 
 export class AuthController {
   /**
@@ -85,7 +86,7 @@ export class AuthController {
         },
       });
     } catch (error) {
-      console.error('Registration error:', error);
+      console.error('Registration error:', sanitizeErrorMessage(error));
       res.status(500).json({
         success: false,
         error: {
@@ -168,7 +169,7 @@ export class AuthController {
         },
       });
     } catch (error) {
-      console.error('Login error:', error);
+      console.error('Login error:', sanitizeErrorMessage(error));
       res.status(500).json({
         success: false,
         error: {
@@ -195,7 +196,7 @@ export class AuthController {
         message: 'Logged out successfully.',
       });
     } catch (error) {
-      console.error('Logout error:', error);
+      console.error('Logout error:', sanitizeErrorMessage(error));
       res.status(500).json({
         success: false,
         error: {
@@ -234,7 +235,7 @@ export class AuthController {
         },
       });
     } catch (error) {
-      console.error('Get me error:', error);
+      console.error('Get me error:', sanitizeErrorMessage(error));
       res.status(500).json({
         success: false,
         error: {
@@ -299,7 +300,7 @@ export class AuthController {
         },
       });
     } catch (error) {
-      console.error('Onboarding error:', error);
+      console.error('Onboarding error:', sanitizeErrorMessage(error));
       res.status(500).json({
         success: false,
         error: {

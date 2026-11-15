@@ -381,32 +381,70 @@ export class AIProviderService {
   }
 
   /**
-   * Resilient Gemini content generation with transient error retry and model fallback
+   * Wrap an upstream AI provider call with a strict timeout so a stalled network socket
+   * cannot outlive the job lease or block a worker indefinitely.
+   */
+  public static async withProviderTimeout<T>(
+    operation: Promise<T>,
+    timeoutMs: number = env.AI_PROVIDER_TIMEOUT_MS,
+    providerLabel = 'AI Provider'
+  ): Promise<T> {
+    const effectiveTimeoutMs = Math.max(100, timeoutMs || 60000);
+    let timer: NodeJS.Timeout | null = null;
+
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const timeoutErr: any = new Error(
+          `${providerLabel} request timed out after ${effectiveTimeoutMs}ms.`
+        );
+        timeoutErr.status = 504;
+        timeoutErr.isRetryable = true;
+        reject(timeoutErr);
+      }, effectiveTimeoutMs);
+      timer.unref?.();
+    });
+
+    try {
+      return await Promise.race([operation, timeoutPromise]);
+    } finally {
+      if (timer) {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  /**
+   * Resilient Gemini content generation with transient error retry, bounded request timeout, and model fallback
    */
   private static async executeGeminiGeneration(
     contents: string,
-    options: { maxOutputTokens?: number; temperature?: number } = {}
+    options: { maxOutputTokens?: number; temperature?: number; timeoutMs?: number } = {}
   ): Promise<{ text: string; usageMetadata?: any }> {
     const ai = this.getGeminiClient();
     const primaryModel = env.AI_MODEL || 'gemini-3.5-flash-lite';
     const fallbackModels = ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.5-flash'];
     // Deduplicate models preserving priority order
     const candidateModels = Array.from(new Set([primaryModel, ...fallbackModels]));
+    const requestTimeoutMs = options.timeoutMs ?? env.AI_PROVIDER_TIMEOUT_MS;
 
     let lastError: any = null;
 
     for (const model of candidateModels) {
       for (let attempt = 1; attempt <= 2; attempt++) {
         try {
-          const response = await ai.models.generateContent({
-            model,
-            contents,
-            config: {
-              responseMimeType: 'application/json',
-              temperature: options.temperature ?? 0.2,
-              maxOutputTokens: options.maxOutputTokens ?? 8192,
-            },
-          });
+          const response = await this.withProviderTimeout(
+            ai.models.generateContent({
+              model,
+              contents,
+              config: {
+                responseMimeType: 'application/json',
+                temperature: options.temperature ?? 0.2,
+                maxOutputTokens: options.maxOutputTokens ?? 8192,
+              },
+            }),
+            requestTimeoutMs,
+            `Gemini (${model})`
+          );
 
           const rawText = response.text || '';
           if (rawText) {
@@ -421,7 +459,9 @@ export class AIProviderService {
           const msg = err?.message || '';
           const isTransient =
             status === 503 ||
+            status === 504 ||
             status === 429 ||
+            msg.includes('timed out') ||
             msg.includes('high demand') ||
             msg.includes('fetch failed') ||
             msg.includes('UNAVAILABLE');

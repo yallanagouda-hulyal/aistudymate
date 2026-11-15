@@ -1,7 +1,7 @@
 # AI StudyMate — AI Quality Evaluation & Benchmark Report (Task 1F)
 
 - **Benchmark Version:** `1.0.0-task-1f`
-- **Generated At:** `2026-11-15T08:13:37.969Z`
+- **Generated At:** `2026-11-15T08:51:06.101Z`
 - **Execution Mode:** `deterministic_offline_mock`
 - **Configured Provider / Model:** `gemini` / `gemini-3.5-flash-lite`
 
@@ -94,7 +94,7 @@
 
 - **Generations Attempted:** 12 (12 succeeded, 0 failed — **100% success rate**)
 - **Validation Rejections Caught (Adversarial Probes):** 4
-- **Latency (ms):** Min `0.23 ms`, Avg `0.43 ms`, Median (P50) `0.41 ms`, P95 `0.6 ms`, Max `0.6 ms`
+- **Latency (ms):** Min `0.19 ms`, Avg `0.44 ms`, Median (P50) `0.47 ms`, P95 `0.75 ms`, Max `0.75 ms`
 - **Token Usage:** `9782` input + `6758` output = `16540` total tokens
 - **Total Estimated Benchmark Cost:** `$0.005523 USD` (Avg `$0.000460 USD` per generation)
 
@@ -102,7 +102,7 @@
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **AI Notes** | 4 | 0.48 ms | 7197 | $0.002845 | $0.000711 |
 | **AI Summary** | 4 | 0.36 ms | 4189 | $0.001095 | $0.000274 |
-| **AI Quiz** | 4 | 0.43 ms | 5154 | $0.001583 | $0.000396 |
+| **AI Quiz** | 4 | 0.47 ms | 5154 | $0.001583 | $0.000396 |
 
 ---
 

@@ -9,7 +9,9 @@ import { Note } from '../models/NoteAndSummary.js';
 import { AIJobProcessorService } from '../services/aiJobProcessor.service.js';
 import { AIProviderService } from '../services/aiProvider.service.js';
 import { generateToken, AUTH_COOKIE_NAME } from '../utils/token.js';
-import { env } from '../config/env.js';
+import { env, validateEnvConfig } from '../config/env.js';
+import { createServerShutdownHandler } from '../server.js';
+import { startAIWorker } from '../workers/aiWorker.js';
 
 interface TestResult {
   scenario: string;
@@ -555,6 +557,325 @@ async function runJobReliabilityTests() {
       } finally {
         (env as any).DAILY_AI_JOB_LIMIT = oldLimit;
       }
+    }
+
+    // =========================================================================
+    // Scenario 13: Disabled inline-worker mode (ENABLE_INLINE_WORKER=false) does not start inline worker or immediate processing
+    // =========================================================================
+    let pendingJobForStandaloneWorkerId = '';
+    {
+      const prevInline = env.ENABLE_INLINE_WORKER;
+      const prevLimit = env.DAILY_AI_JOB_LIMIT;
+      (env as any).ENABLE_INLINE_WORKER = false;
+      (env as any).DAILY_AI_JOB_LIMIT = 100;
+      AIJobProcessorService.stopBackgroundQueue();
+      AIJobProcessorService.resetShutdownState();
+
+      try {
+        const parsedEnvFalse = validateEnvConfig({
+          NODE_ENV: 'development',
+          ENABLE_INLINE_WORKER: 'false',
+        });
+        const parsedEnvTrue = validateEnvConfig({
+          NODE_ENV: 'development',
+          ENABLE_INLINE_WORKER: 'true',
+        });
+
+        const startedQueue = AIJobProcessorService.startBackgroundQueue(500);
+        const queueRunning = AIJobProcessorService.isBackgroundQueueRunning();
+
+        const { job } = await AIJobProcessorService.submitJob({
+          studentId: studentA._id.toString(),
+          documentId: docA._id.toString(),
+          jobType: 'summary',
+          configuration: { summaryType: 'short' },
+        });
+        pendingJobForStandaloneWorkerId = job._id.toString();
+
+        // Wait 80ms to verify setImmediate did NOT claim or process the job
+        await new Promise((r) => setTimeout(r, 80));
+        const dbJob = await AIJob.findById(job._id);
+
+        const passed =
+          parsedEnvFalse.data?.ENABLE_INLINE_WORKER === false &&
+          parsedEnvTrue.data?.ENABLE_INLINE_WORKER === true &&
+          startedQueue === false &&
+          queueRunning === false &&
+          dbJob?.status === 'pending' &&
+          dbJob?.attempts === 0 &&
+          dbJob?.claimedBy === null;
+
+        recordResult(
+          '13. Disabled inline-worker mode (ENABLE_INLINE_WORKER=false) prevents queue startup and immediate processing',
+          passed,
+          `startedQueue=${startedQueue}, status=${dbJob?.status}, attempts=${dbJob?.attempts}`
+        );
+      } finally {
+        (env as any).ENABLE_INLINE_WORKER = prevInline;
+        (env as any).DAILY_AI_JOB_LIMIT = prevLimit;
+      }
+    }
+
+    // =========================================================================
+    // Scenario 14: Standalone AI Worker processes pending jobs when inline worker is disabled
+    // =========================================================================
+    {
+      const prevInline = env.ENABLE_INLINE_WORKER;
+      (env as any).ENABLE_INLINE_WORKER = false;
+
+      try {
+        const workerHandle = await startAIWorker({
+          pollIntervalMs: 100,
+          shutdownTimeoutMs: 5000,
+          connectDb: false,
+          disconnectDbOnStop: false,
+          exitProcessOnStop: false,
+          registerSignalHandlers: false,
+        });
+
+        // Wait for standalone worker to pick up and complete the pending job
+        let completedJob = await AIJob.findById(pendingJobForStandaloneWorkerId);
+        for (let i = 0; i < 25 && completedJob?.status !== 'completed'; i++) {
+          await new Promise((r) => setTimeout(r, 60));
+          completedJob = await AIJob.findById(pendingJobForStandaloneWorkerId);
+        }
+
+        const stopRes = await workerHandle.stop('SIGTERM');
+
+        const passed =
+          completedJob?.status === 'completed' &&
+          completedJob?.attempts === 1 &&
+          !!completedJob?.resultId &&
+          stopRes.jobsCompleted === true &&
+          stopRes.remainingJobs === 0;
+
+        recordResult(
+          '14. Standalone AI worker claims and completes pending jobs independently',
+          passed,
+          `jobStatus=${completedJob?.status}, attempts=${completedJob?.attempts}, workerStoppedCleanly=${stopRes.jobsCompleted}`
+        );
+      } finally {
+        (env as any).ENABLE_INLINE_WORKER = prevInline;
+        AIJobProcessorService.resetShutdownState();
+      }
+    }
+
+    // =========================================================================
+    // Scenario 15: Periodic lease heartbeat renewal prevents active slow job from being reclaimed as stale
+    // =========================================================================
+    {
+      AIJobProcessorService.resetShutdownState();
+      const heartbeatJob = await AIJob.create({
+        studentId: studentA._id,
+        documentId: docA._id,
+        jobType: 'notes',
+        configuration: { noteType: 'short' },
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 3,
+      });
+
+      let sweepReclaimedDuringActiveRun = 0;
+      const completed = await AIJobProcessorService.processJob(heartbeatJob._id.toString(), {
+        workerId: 'heartbeat-worker',
+        leaseDurationMs: 220, // short 220ms initial lease
+        heartbeatIntervalMs: 60, // renew every 60ms
+        enableHeartbeat: true,
+        onBeforeComplete: async () => {
+          // Wait 320ms (longer than initial 220ms lease) while heartbeat keeps renewing leaseExpiresAt
+          await new Promise((r) => setTimeout(r, 320));
+          const sweep = await AIJobProcessorService.recoverStaleJobs(220);
+          sweepReclaimedDuringActiveRun = sweep.reclaimedToPending + sweep.markedFailed;
+        },
+      });
+
+      const passed =
+        completed !== null &&
+        completed.status === 'completed' &&
+        completed.attempts === 1 &&
+        sweepReclaimedDuringActiveRun === 0;
+
+      recordResult(
+        '15. Periodic lease heartbeat extends active job lease and prevents premature stale recovery',
+        passed,
+        `status=${completed?.status}, attempts=${completed?.attempts}, reclaimedWhileActive=${sweepReclaimedDuringActiveRun}`
+      );
+    }
+
+    // =========================================================================
+    // Scenario 16: Provider timeout helper aborts stalled upstream request with retryable 504 error
+    // =========================================================================
+    {
+      let caughtErr: any = null;
+      const stalledPromise = new Promise<string>((resolve) => {
+        const t = setTimeout(() => resolve('too late'), 5000);
+        t.unref?.();
+      });
+
+      try {
+        await AIProviderService.withProviderTimeout(stalledPromise, 120, 'Gemini Test');
+      } catch (err) {
+        caughtErr = err;
+      }
+
+      const category = AIJobProcessorService.classifyJobError(
+        caughtErr,
+        caughtErr?.message || ''
+      );
+      const passed =
+        caughtErr !== null &&
+        caughtErr.status === 504 &&
+        caughtErr.isRetryable === true &&
+        category === 'retryable' &&
+        caughtErr.message.includes('timed out');
+
+      recordResult(
+        '16. Bounded provider timeout aborts hung LLM request with retryable 504 timeout error',
+        passed,
+        `status=${caughtErr?.status}, category=${category}, message="${caughtErr?.message}"`
+      );
+    }
+
+    // =========================================================================
+    // Scenario 17: Graceful shutdown waits for active job to persist before disconnecting MongoDB & prevents duplicate execution
+    // =========================================================================
+    {
+      AIJobProcessorService.resetShutdownState();
+      const shutdownJob = await AIJob.create({
+        studentId: studentA._id,
+        documentId: docA._id,
+        jobType: 'notes',
+        configuration: { noteType: 'short' },
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 3,
+      });
+
+      const events: string[] = [];
+      let dbDisconnectCallCount = 0;
+
+      const tempApp = createApp();
+      const tempServer = tempApp.listen(0);
+      const shutdownHandler = createServerShutdownHandler(tempServer, {
+        timeoutMs: 5000,
+        exitProcess: false,
+        disconnectDb: async () => {
+          dbDisconnectCallCount += 1;
+          events.push('db_disconnected');
+        },
+      });
+
+      // Start an active job that takes 200ms before completing
+      const jobPromise = AIJobProcessorService.processJob(shutdownJob._id.toString(), {
+        workerId: 'shutdown-drain-worker',
+        onBeforeComplete: async () => {
+          events.push('job_in_flight');
+          await new Promise((r) => setTimeout(r, 200));
+          events.push('job_persisting');
+        },
+      });
+
+      // Wait 40ms so the job is claimed and in-flight, then trigger duplicate SIGTERM + SIGINT signals
+      await new Promise((r) => setTimeout(r, 40));
+      const activeCountAtSignal = AIJobProcessorService.getActiveJobCount();
+
+      const [sigtermRes, sigintRes, finishedJob] = await Promise.all([
+        shutdownHandler('SIGTERM'),
+        shutdownHandler('SIGINT'),
+        jobPromise,
+      ]);
+
+      const persistIdx = events.indexOf('job_persisting');
+      const dbDisconnectIdx = events.indexOf('db_disconnected');
+
+      const passed =
+        activeCountAtSignal >= 1 &&
+        finishedJob?.status === 'completed' &&
+        !!finishedJob?.resultId &&
+        sigtermRes.jobsCompleted === true &&
+        sigtermRes.remainingJobs === 0 &&
+        sigtermRes.dbDisconnected === true &&
+        sigintRes === sigtermRes &&
+        dbDisconnectCallCount === 1 &&
+        persistIdx !== -1 &&
+        dbDisconnectIdx > persistIdx;
+
+      AIJobProcessorService.resetShutdownState();
+
+      recordResult(
+        '17. Graceful shutdown drains active job before disconnecting DB and deduplicates repeated signals',
+        passed,
+        `activeAtSignal=${activeCountAtSignal}, jobStatus=${finishedJob?.status}, dbDisconnectCalls=${dbDisconnectCallCount}, order=[${events.join(' -> ')}]`
+      );
+    }
+
+    // =========================================================================
+    // Scenario 18: Bounded shutdown timeout preserves lease & claimToken for later recovery if job cannot finish in time
+    // =========================================================================
+    {
+      AIJobProcessorService.resetShutdownState();
+      const slowJob = await AIJob.create({
+        studentId: studentA._id,
+        documentId: docA._id,
+        jobType: 'summary',
+        configuration: { summaryType: 'short' },
+        status: 'pending',
+        attempts: 0,
+        maxAttempts: 3,
+      });
+
+      let releaseSlowJob!: () => void;
+      const gatePromise = new Promise<void>((resolve) => {
+        releaseSlowJob = resolve;
+      });
+
+      const slowJobPromise = AIJobProcessorService.processJob(slowJob._id.toString(), {
+        workerId: 'slow-shutdown-worker',
+        enableHeartbeat: false,
+        leaseDurationMs: 60000,
+        onBeforeComplete: async () => {
+          await gatePromise;
+        },
+      });
+
+      // Wait 40ms for job to be claimed
+      await new Promise((r) => setTimeout(r, 40));
+
+      // Trigger gracefulShutdown with a short 100ms timeout while job is blocked on gatePromise
+      const drainRes = await AIJobProcessorService.gracefulShutdown({ timeoutMs: 100 });
+      const jobDuringTimeout = await AIJob.findById(slowJob._id);
+
+      // Now simulate lease expiration and stale recovery while old worker is still blocked
+      await AIJob.updateOne(
+        { _id: slowJob._id },
+        { $set: { leaseExpiresAt: new Date(Date.now() - 1000) } }
+      );
+      await AIJobProcessorService.recoverStaleJobs();
+
+      // Release old worker -> fencing token must prevent it from completing the reclaimed job
+      releaseSlowJob();
+      const oldWorkerResult = await slowJobPromise;
+      const jobAfterOldWorker = await AIJob.findById(slowJob._id);
+
+      AIJobProcessorService.resetShutdownState();
+      // New worker processes the recovered job to completion
+      const recoveredCompletion = await AIJobProcessorService.processJob(slowJob._id.toString());
+
+      const passed =
+        drainRes.completed === false &&
+        drainRes.remainingJobs >= 1 &&
+        jobDuringTimeout?.status === 'processing' &&
+        typeof jobDuringTimeout?.claimToken === 'string' &&
+        oldWorkerResult === null &&
+        jobAfterOldWorker?.status === 'pending' &&
+        recoveredCompletion?.status === 'completed' &&
+        recoveredCompletion?.attempts === 2;
+
+      recordResult(
+        '18. Bounded shutdown timeout preserves lease & fencing token so timed-out job is safely recovered without overwrite',
+        passed,
+        `drainCompleted=${drainRes.completed}, oldWorkerOverwrite=${oldWorkerResult}, recoveredStatus=${recoveredCompletion?.status} (attempts=${recoveredCompletion?.attempts})`
+      );
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

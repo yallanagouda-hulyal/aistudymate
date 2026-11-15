@@ -26,10 +26,78 @@ export interface ProcessJobOptions extends ClaimJobOptions {
    * Optional hook invoked after claiming and before final completion (used in concurrency tests)
    */
   onBeforeComplete?: (ctx: ClaimedJobContext) => Promise<void>;
+  /**
+   * Whether to run periodic lease heartbeat renewal while executing the job (default: true)
+   */
+  enableHeartbeat?: boolean;
+  /**
+   * Optional custom heartbeat interval in milliseconds
+   */
+  heartbeatIntervalMs?: number;
 }
 
 export class AIJobProcessorService {
   private static readonly DEFAULT_WORKER_ID = `worker-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
+  private static activeJobPromises = new Map<string, Promise<IAIJob | null>>();
+  private static scheduledRetryTimers = new Set<NodeJS.Timeout>();
+  private static shuttingDown = false;
+  private static activeShutdownPromise: Promise<{ completed: boolean; remainingJobs: number }> | null = null;
+
+  /**
+   * Returns whether inline worker execution inside the web process is enabled
+   */
+  public static isInlineWorkerEnabled(): boolean {
+    return Boolean(env.ENABLE_INLINE_WORKER);
+  }
+
+  /**
+   * Reconciled lease & stale-recovery timeout in milliseconds (default: 180,000 ms / 3 minutes).
+   * Guarantees lease duration is always consistent across claim, progress, heartbeat, and stale recovery.
+   */
+  public static getEffectiveLeaseDurationMs(customLeaseMs?: number): number {
+    if (typeof customLeaseMs === 'number' && customLeaseMs > 0) {
+      return customLeaseMs;
+    }
+    const configured = env.AI_JOB_LEASE_DURATION_MS ?? env.AI_JOB_STALE_TIMEOUT_MS ?? 180000;
+    return Math.max(1000, configured);
+  }
+
+  /**
+   * Compute safe heartbeat interval (strictly shorter than lease duration, default 30,000 ms or lease / 3)
+   */
+  public static getEffectiveHeartbeatIntervalMs(
+    leaseDurationMs?: number,
+    customHeartbeatMs?: number
+  ): number {
+    if (typeof customHeartbeatMs === 'number' && customHeartbeatMs > 0) {
+      return customHeartbeatMs;
+    }
+    const leaseMs = this.getEffectiveLeaseDurationMs(leaseDurationMs);
+    const configuredHeartbeat = env.AI_JOB_HEARTBEAT_INTERVAL_MS || 30000;
+    return Math.max(50, Math.min(configuredHeartbeat, Math.floor(leaseMs / 3)));
+  }
+
+  /**
+   * Return the number of currently active in-flight jobs in this process
+   */
+  public static getActiveJobCount(): number {
+    return this.activeJobPromises.size;
+  }
+
+  /**
+   * Return whether this processor is currently in graceful shutdown mode
+   */
+  public static isShuttingDown(): boolean {
+    return this.shuttingDown;
+  }
+
+  /**
+   * Reset shutdown state (used by test suites to verify multiple lifecycle transitions)
+   */
+  public static resetShutdownState(): void {
+    this.shuttingDown = false;
+    this.activeShutdownPromise = null;
+  }
 
   /**
    * Classify an error into 'permanent' (do not retry) vs 'retryable' (transient failure)
@@ -159,9 +227,10 @@ export class AIJobProcessorService {
     });
 
     if (existingActive) {
-      // If the job is pending, ensure processing is triggered asynchronously
-      if (existingActive.status === 'pending') {
+      // If the job is pending and inline worker mode is enabled, ensure processing is triggered asynchronously
+      if (existingActive.status === 'pending' && this.isInlineWorkerEnabled() && !this.shuttingDown) {
         setImmediate(() => {
+          if (!this.isInlineWorkerEnabled() || this.shuttingDown) return;
           this.processJob(existingActive._id.toString()).catch((err) => {
             console.error(`[AIJobProcessor] Resuming pending job ${existingActive._id}:`, sanitizeErrorMessage(err));
           });
@@ -189,12 +258,15 @@ export class AIJobProcessorService {
       nextRetryAt: null,
     });
 
-    // 6. Asynchronously trigger worker/processor without blocking HTTP response
-    setImmediate(() => {
-      this.processJob(job._id.toString()).catch((err) => {
-        console.error(`[AIJobProcessor] Job ${job._id} async processing failed:`, sanitizeErrorMessage(err));
+    // 6. Asynchronously trigger inline worker only when ENABLE_INLINE_WORKER is true
+    if (this.isInlineWorkerEnabled() && !this.shuttingDown) {
+      setImmediate(() => {
+        if (!this.isInlineWorkerEnabled() || this.shuttingDown) return;
+        this.processJob(job._id.toString()).catch((err) => {
+          console.error(`[AIJobProcessor] Job ${job._id} async processing failed:`, sanitizeErrorMessage(err));
+        });
       });
-    });
+    }
 
     return { job, isDuplicate: false };
   }
@@ -210,7 +282,7 @@ export class AIJobProcessorService {
     const workerId = options?.workerId || this.DEFAULT_WORKER_ID;
     const claimToken = options?.claimToken || crypto.randomUUID();
     const now = new Date();
-    const leaseDurationMs = options?.leaseDurationMs ?? env.AI_JOB_STALE_TIMEOUT_MS;
+    const leaseDurationMs = this.getEffectiveLeaseDurationMs(options?.leaseDurationMs);
     const leaseExpiresAt = new Date(now.getTime() + leaseDurationMs);
 
     const filter: Record<string, unknown> = {
@@ -266,7 +338,7 @@ export class AIJobProcessorService {
     const workerId = options?.workerId || this.DEFAULT_WORKER_ID;
     const claimToken = options?.claimToken || crypto.randomUUID();
     const now = new Date();
-    const leaseDurationMs = options?.leaseDurationMs ?? env.AI_JOB_STALE_TIMEOUT_MS;
+    const leaseDurationMs = this.getEffectiveLeaseDurationMs(options?.leaseDurationMs);
     const leaseExpiresAt = new Date(now.getTime() + leaseDurationMs);
 
     const claimedJob = await AIJob.findOneAndUpdate(
@@ -321,7 +393,7 @@ export class AIJobProcessorService {
     leaseDurationMs?: number
   ): Promise<IAIJob | null> {
     const now = new Date();
-    const duration = leaseDurationMs ?? env.AI_JOB_STALE_TIMEOUT_MS;
+    const duration = this.getEffectiveLeaseDurationMs(leaseDurationMs);
     const leaseExpiresAt = new Date(now.getTime() + duration);
 
     return AIJob.findOneAndUpdate(
@@ -333,6 +405,34 @@ export class AIJobProcessorService {
       {
         $set: {
           progressPercentage,
+          leaseExpiresAt,
+        },
+      },
+      { new: true }
+    );
+  }
+
+  /**
+   * Heartbeat renewal: extends leaseExpiresAt ONLY if the caller still holds the active claimToken.
+   * Ensures long-running active jobs are never mistaken for stale crashed jobs.
+   */
+  public static async refreshJobLeaseWithOwnership(
+    jobId: string,
+    claimToken: string,
+    leaseDurationMs?: number
+  ): Promise<IAIJob | null> {
+    const now = new Date();
+    const duration = this.getEffectiveLeaseDurationMs(leaseDurationMs);
+    const leaseExpiresAt = new Date(now.getTime() + duration);
+
+    return AIJob.findOneAndUpdate(
+      {
+        _id: jobId,
+        status: 'processing',
+        claimToken,
+      },
+      {
+        $set: {
           leaseExpiresAt,
         },
       },
@@ -421,13 +521,16 @@ export class AIJobProcessorService {
         { new: true }
       );
 
-      if (updatedJob) {
-        setTimeout(() => {
-          if (mongoose.connection.readyState !== 1) return;
+      if (updatedJob && this.isInlineWorkerEnabled() && !this.shuttingDown) {
+        const timer = setTimeout(() => {
+          this.scheduledRetryTimers.delete(timer);
+          if (this.shuttingDown || !this.isInlineWorkerEnabled() || mongoose.connection.readyState !== 1) return;
           AIJobProcessorService.processJob(job._id.toString()).catch((err) => {
             console.error(`[AIJobProcessor] Scheduled retry for job ${job._id} failed:`, sanitizeErrorMessage(err));
           });
-        }, retryDelayMs).unref?.();
+        }, retryDelayMs);
+        timer.unref?.();
+        this.scheduledRetryTimers.add(timer);
       }
 
       return updatedJob;
@@ -461,10 +564,11 @@ export class AIJobProcessorService {
    * the same job or steal a job from an active worker whose lease is still valid.
    */
   public static async recoverStaleJobs(
-    staleTimeoutMs: number = env.AI_JOB_STALE_TIMEOUT_MS
+    staleTimeoutMs?: number
   ): Promise<{ reclaimedToPending: number; markedFailed: number }> {
+    const effectiveTimeoutMs = this.getEffectiveLeaseDurationMs(staleTimeoutMs);
     const now = new Date();
-    const legacyCutoff = new Date(now.getTime() - staleTimeoutMs);
+    const legacyCutoff = new Date(now.getTime() - effectiveTimeoutMs);
 
     const expiredFilter = {
       status: 'processing' as const,
@@ -566,15 +670,52 @@ export class AIJobProcessorService {
   }
 
   /**
-   * Execute an already-claimed job context with strict claimToken ownership verification
-   * and idempotent resource persistence.
+   * Execute an already-claimed job context with strict claimToken ownership verification,
+   * periodic lease heartbeat renewal, active-job lifecycle tracking, and idempotent resource persistence.
    */
   public static async executeClaimedJob(
     claimed: ClaimedJobContext,
     options?: ProcessJobOptions
   ): Promise<IAIJob | null> {
+    const executionKey = `${claimed.job._id.toString()}:${claimed.claimToken}`;
+    const executionPromise = this.runClaimedJobInternal(claimed, options);
+    this.activeJobPromises.set(executionKey, executionPromise);
+
+    try {
+      return await executionPromise;
+    } finally {
+      this.activeJobPromises.delete(executionKey);
+    }
+  }
+
+  private static async runClaimedJobInternal(
+    claimed: ClaimedJobContext,
+    options?: ProcessJobOptions
+  ): Promise<IAIJob | null> {
     const { job, claimToken } = claimed;
     const jobId = job._id.toString();
+
+    const shouldHeartbeat = options?.enableHeartbeat !== false;
+    let heartbeatTimer: NodeJS.Timeout | null = null;
+
+    if (shouldHeartbeat) {
+      const heartbeatMs = this.getEffectiveHeartbeatIntervalMs(
+        options?.leaseDurationMs,
+        options?.heartbeatIntervalMs
+      );
+      heartbeatTimer = setInterval(() => {
+        if (mongoose.connection.readyState !== 1) return;
+        this.refreshJobLeaseWithOwnership(jobId, claimToken, options?.leaseDurationMs).catch(
+          (err) => {
+            console.warn(
+              `[AIJobProcessor] Lease heartbeat warning for job ${jobId}:`,
+              sanitizeErrorMessage(err)
+            );
+          }
+        );
+      }, heartbeatMs);
+      heartbeatTimer.unref?.();
+    }
 
     try {
       // 1. Fetch document and page chunks
@@ -847,35 +988,68 @@ export class AIJobProcessorService {
         claimToken,
         error: err,
       });
+    } finally {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+      }
     }
   }
 
   private static queueIntervalId: NodeJS.Timeout | null = null;
+  private static isQueuePolling = false;
 
   /**
-   * Start standing background queue processor that periodically recovers stale jobs and processes pending jobs
+   * Returns whether the standing background queue interval is currently active
    */
-  public static startBackgroundQueue(intervalMs = 10000): void {
-    if (this.queueIntervalId) return;
+  public static isBackgroundQueueRunning(): boolean {
+    return this.queueIntervalId !== null;
+  }
+
+  /**
+   * Start standing background queue processor that periodically recovers stale jobs and processes pending jobs.
+   * Respects `ENABLE_INLINE_WORKER`: if inline worker mode is disabled, this is a no-op unless `{ force: true }` is passed.
+   */
+  public static startBackgroundQueue(
+    intervalMs = 10000,
+    options?: { force?: boolean }
+  ): boolean {
+    if (!options?.force && (!this.isInlineWorkerEnabled() || this.shuttingDown)) {
+      return false;
+    }
+
+    if (this.queueIntervalId) {
+      return true;
+    }
 
     this.queueIntervalId = setInterval(async () => {
+      if (this.shuttingDown || this.isQueuePolling) return;
+      this.isQueuePolling = true;
       try {
         if (mongoose.connection.readyState !== 1) return;
         await this.pollAndProcessNextJob();
       } catch (err) {
         console.error('[AIJobProcessor] Background queue poll error:', sanitizeErrorMessage(err));
+      } finally {
+        this.isQueuePolling = false;
       }
     }, intervalMs);
+    this.queueIntervalId.unref?.();
 
     // Initial check right away
     setImmediate(async () => {
+      if (this.shuttingDown || this.isQueuePolling) return;
+      this.isQueuePolling = true;
       try {
         if (mongoose.connection.readyState !== 1) return;
         await this.pollAndProcessNextJob();
       } catch (err) {
         console.error('[AIJobProcessor] Initial queue check error:', sanitizeErrorMessage(err));
+      } finally {
+        this.isQueuePolling = false;
       }
     });
+
+    return true;
   }
 
   public static stopBackgroundQueue(): void {
@@ -883,13 +1057,87 @@ export class AIJobProcessorService {
       clearInterval(this.queueIntervalId);
       this.queueIntervalId = null;
     }
+    this.isQueuePolling = false;
+
+    for (const timer of this.scheduledRetryTimers) {
+      clearTimeout(timer);
+    }
+    this.scheduledRetryTimers.clear();
+  }
+
+  /**
+   * Wait for all currently active in-flight jobs in this process to settle within `timeoutMs`.
+   */
+  public static async waitForActiveJobs(
+    timeoutMs: number = env.SHUTDOWN_TIMEOUT_MS
+  ): Promise<{ completed: boolean; remainingJobs: number }> {
+    if (this.activeJobPromises.size === 0) {
+      return { completed: true, remainingJobs: 0 };
+    }
+
+    const effectiveTimeoutMs = Math.max(50, timeoutMs || 15000);
+    let timeoutHandle: NodeJS.Timeout | null = null;
+
+    const allJobsPromise = Promise.allSettled(
+      Array.from(this.activeJobPromises.values())
+    ).then(() => true);
+
+    const timeoutPromise = new Promise<boolean>((resolve) => {
+      timeoutHandle = setTimeout(() => resolve(false), effectiveTimeoutMs);
+      timeoutHandle.unref?.();
+    });
+
+    try {
+      const completed = await Promise.race([allJobsPromise, timeoutPromise]);
+      return {
+        completed: completed && this.activeJobPromises.size === 0,
+        remainingJobs: this.activeJobPromises.size,
+      };
+    } finally {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+    }
+  }
+
+  /**
+   * Idempotent graceful shutdown of the AIJobProcessorService:
+   * 1. Marks processor as shutting down and stops accepting new background poll ticks.
+   * 2. Stops the background queue interval and scheduled retry timers.
+   * 3. Waits for currently active jobs to finish and persist within the bounded timeout.
+   * 4. If a job exceeds the bounded timeout, its lease and fencing claimToken remain intact in MongoDB
+   *    for safe stale recovery once the lease expires.
+   */
+  public static async gracefulShutdown(options?: {
+    timeoutMs?: number;
+  }): Promise<{ completed: boolean; remainingJobs: number }> {
+    if (this.activeShutdownPromise) {
+      return this.activeShutdownPromise;
+    }
+
+    this.shuttingDown = true;
+    this.stopBackgroundQueue();
+
+    this.activeShutdownPromise = this.waitForActiveJobs(
+      options?.timeoutMs ?? env.SHUTDOWN_TIMEOUT_MS
+    );
+
+    return this.activeShutdownPromise;
   }
 
   /**
    * Recover any expired stale jobs and atomically claim + execute the next eligible pending job
    */
-  public static async pollAndProcessNextJob(options?: ClaimJobOptions): Promise<boolean> {
+  public static async pollAndProcessNextJob(options?: ProcessJobOptions): Promise<boolean> {
+    if (this.shuttingDown) {
+      return false;
+    }
+
     await this.recoverStaleJobs();
+
+    if (this.shuttingDown) {
+      return false;
+    }
 
     const claimed = await this.claimNextPendingJob(options);
     if (!claimed) {

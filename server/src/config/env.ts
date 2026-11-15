@@ -96,7 +96,22 @@ export const baseEnvSchema = z.object({
   AI_MOCK_MODE: z.string().default('false').transform((val) => val === 'true' || val === '1'),
   MAX_PDF_FILE_SIZE_MB: z.string().default('5').transform((val) => parseInt(val, 10)),
   MAX_PDF_PAGES: z.string().default('25').transform((val) => parseInt(val, 10)),
+  ENABLE_INLINE_WORKER: z
+    .string()
+    .default('true')
+    .transform((val) => {
+      const normalized = val.trim().toLowerCase();
+      return normalized === 'true' || normalized === '1';
+    }),
   AI_JOB_STALE_TIMEOUT_MS: z.string().default('180000').transform((val) => parseInt(val, 10)),
+  AI_JOB_LEASE_DURATION_MS: z
+    .string()
+    .optional()
+    .transform((val) => (val !== undefined && val.trim() !== '' ? parseInt(val, 10) : undefined)),
+  AI_JOB_HEARTBEAT_INTERVAL_MS: z.string().default('30000').transform((val) => parseInt(val, 10)),
+  AI_PROVIDER_TIMEOUT_MS: z.string().default('60000').transform((val) => parseInt(val, 10)),
+  WORKER_POLL_INTERVAL_MS: z.string().default('2000').transform((val) => parseInt(val, 10)),
+  SHUTDOWN_TIMEOUT_MS: z.string().default('15000').transform((val) => parseInt(val, 10)),
   AI_JOB_MAX_ATTEMPTS: z.string().default('3').transform((val) => parseInt(val, 10)),
 });
 
@@ -157,8 +172,12 @@ export const envSchema = baseEnvSchema
       .map((o) => o.trim())
       .filter(Boolean);
 
+    const reconciledLeaseMs = data.AI_JOB_LEASE_DURATION_MS ?? data.AI_JOB_STALE_TIMEOUT_MS;
+
     return {
       ...data,
+      AI_JOB_LEASE_DURATION_MS: reconciledLeaseMs,
+      AI_JOB_STALE_TIMEOUT_MS: reconciledLeaseMs,
       ALLOWED_ORIGINS: origins.length > 0 ? origins : ['http://localhost:5173'],
     };
   });

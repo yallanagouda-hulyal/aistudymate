@@ -1,6 +1,6 @@
 {
   "benchmarkVersion": "1.0.0-task-1f",
-  "generatedAt": "2026-11-15T08:13:37.969Z",
+  "generatedAt": "2026-11-15T08:51:06.101Z",
   "executionMode": "deterministic_offline_mock",
   "aiProvider": "gemini",
   "aiModel": "gemini-3.5-flash-lite",
@@ -449,11 +449,11 @@
     "retryCount": 0,
     "validationRejectionCount": 4,
     "latencyMs": {
-      "min": 0.23,
-      "avg": 0.43,
-      "medianP50": 0.41,
-      "p95": 0.6,
-      "max": 0.6
+      "min": 0.19,
+      "avg": 0.44,
+      "medianP50": 0.47,
+      "p95": 0.75,
+      "max": 0.75
     },
     "tokenUsage": {
       "totalInputTokens": 9782,
@@ -487,7 +487,7 @@
         },
         "quiz": {
           "count": 4,
-          "avgLatencyMs": 0.43,
+          "avgLatencyMs": 0.47,
           "totalTokens": 5154,
           "totalEstimatedCostUsd": 0.001583,
           "avgEstimatedCostUsd": 0.000396

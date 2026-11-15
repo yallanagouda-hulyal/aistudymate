@@ -5,7 +5,8 @@ import {
   INSECURE_JWT_DEFAULTS,
   INSECURE_COOKIE_DEFAULTS,
 } from '../config/env.js';
-import { sanitizeSecretStrings, sanitizeErrorMessage } from '../utils/sanitizer.js';
+import { sanitizeSecretStrings, sanitizeErrorMessage, sanitizeLogDetails } from '../utils/sanitizer.js';
+import { errorHandler } from '../middlewares/errorHandler.js';
 
 interface TestResult {
   scenario: string;
@@ -375,6 +376,153 @@ async function runSecurityTests() {
       '20. Sanitization preserves HTTP status codes, provider, and error category',
       passed,
       `Output: "${sanitized}"`
+    );
+  }
+
+  // Test 21: Standalone JWT tokens and Cookie headers / auth cookies are redacted
+  {
+    const rawJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdHVkZW50SWQiOiI2N2Y5OTk5OSIsImlhdCI6MTcwMDAwMDAwMH0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
+    const rawCookieLog = `Request failed with ai_studymate_token=${rawJwt}; Cookie: session_id=xyz987654; Set-Cookie: refreshToken=${rawJwt}`;
+    const sanitized = sanitizeSecretStrings(rawCookieLog);
+    const passed =
+      !sanitized.includes(rawJwt) &&
+      !sanitized.includes('xyz987654') &&
+      sanitized.includes('[REDACTED]');
+    recordResult(
+      '21. Standalone JWT tokens and Cookie / Set-Cookie values are redacted',
+      passed,
+      `Output: "${sanitized}"`
+    );
+  }
+
+  // Test 22: Database connection string credentials (mongodb:// and mongodb+srv://) are redacted
+  {
+    const dbSecretPass = 'MySuperSecretAtlasPass999!';
+    const rawDbError = `MongoServerSelectionError: connection failed to mongodb+srv://studymate_admin:${dbSecretPass}@cluster0.example.mongodb.net/ai_studymate`;
+    const sanitized = sanitizeSecretStrings(rawDbError);
+    const passed =
+      !sanitized.includes(dbSecretPass) &&
+      sanitized.includes('mongodb+srv://studymate_admin:[REDACTED]@cluster0.example.mongodb.net/ai_studymate');
+    recordResult(
+      '22. Database URI credentials (mongodb+srv://user:pass@host) are redacted',
+      passed,
+      `Output: "${sanitized}"`
+    );
+  }
+
+  // Test 23: Passwords in JSON payloads, query strings, and key-value logs are redacted
+  {
+    const rawPass = 'StudentPrivatePass#2026';
+    const rawPayloadLog = `Auth debug payload: {"email":"student@example.com","password":"${rawPass}"} and query ?password=${rawPass} or password=${rawPass}`;
+    const sanitized = sanitizeSecretStrings(rawPayloadLog);
+    const passed =
+      !sanitized.includes(rawPass) &&
+      sanitized.includes('"password":"[REDACTED]"') &&
+      sanitized.includes('?password=[REDACTED]');
+    recordResult(
+      '23. Passwords in JSON, query parameters, and key-value logs are redacted',
+      passed,
+      `Output: "${sanitized}"`
+    );
+  }
+
+  // Test 24: Global Express errorHandler redacts secrets in console.error and HTTP response
+  {
+    const secretGeminiKey = 'AIzaSy' + 'SecretKeyInGlobalErrorHandler999999';
+    const secretDbPass = 'AtlasProdSecretPass888';
+    const errWithSecrets: any = new Error(
+      `Upstream failure with key ${secretGeminiKey} and DB mongodb://admin:${secretDbPass}@127.0.0.1:27017/db`
+    );
+    errWithSecrets.statusCode = 502;
+    errWithSecrets.details = {
+      authorization: 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjMifQ.sig123456',
+      password: 'PlainTextPassword123',
+      hint: 'Check upstream rate limits',
+    };
+
+    const loggedArgs: unknown[] = [];
+    const origConsoleError = console.error;
+    console.error = (...args: unknown[]) => {
+      loggedArgs.push(...args);
+    };
+
+    let capturedStatus = 0;
+    let capturedJson: any = null;
+    const mockRes: any = {
+      status(code: number) {
+        capturedStatus = code;
+        return this;
+      },
+      json(payload: unknown) {
+        capturedJson = payload;
+        return this;
+      },
+    };
+
+    try {
+      errorHandler(errWithSecrets, {} as any, mockRes, (() => {}) as any);
+    } finally {
+      console.error = origConsoleError;
+    }
+
+    const serializedLogs = JSON.stringify(loggedArgs);
+    const serializedResponse = JSON.stringify(capturedJson);
+    const sanitizedDetailsObj: any = sanitizeLogDetails(errWithSecrets.details);
+
+    const passed =
+      capturedStatus === 502 &&
+      !serializedLogs.includes(secretGeminiKey) &&
+      !serializedLogs.includes(secretDbPass) &&
+      !serializedLogs.includes('PlainTextPassword123') &&
+      !serializedResponse.includes(secretGeminiKey) &&
+      !serializedResponse.includes(secretDbPass) &&
+      sanitizedDetailsObj.password === '[REDACTED]' &&
+      sanitizedDetailsObj.authorization === '[REDACTED]' &&
+      sanitizedDetailsObj.hint === 'Check upstream rate limits';
+
+    recordResult(
+      '24. Global errorHandler redacts secrets from logs and API responses',
+      passed,
+      `status=${capturedStatus}, msg="${capturedJson?.error?.message}"`
+    );
+  }
+
+  // Test 25: Normal application errors remain clear and understandable after sanitization
+  {
+    const normalErr: any = new Error('Start page (12) cannot exceed document page count (8).');
+    normalErr.statusCode = 400;
+
+    let capturedStatus = 0;
+    let capturedJson: any = null;
+    const origConsoleError = console.error;
+    console.error = () => {};
+
+    const mockRes: any = {
+      status(code: number) {
+        capturedStatus = code;
+        return this;
+      },
+      json(payload: unknown) {
+        capturedJson = payload;
+        return this;
+      },
+    };
+
+    try {
+      errorHandler(normalErr, {} as any, mockRes, (() => {}) as any);
+    } finally {
+      console.error = origConsoleError;
+    }
+
+    const passed =
+      capturedStatus === 400 &&
+      capturedJson?.success === false &&
+      capturedJson?.error?.message === 'Start page (12) cannot exceed document page count (8).';
+
+    recordResult(
+      '25. Normal application errors remain understandable and uncorrupted',
+      passed,
+      `status=${capturedStatus}, message="${capturedJson?.error?.message}"`
     );
   }
 

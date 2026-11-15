@@ -4,6 +4,7 @@ import { DocumentModel } from '../models/Document.js';
 import { Note, Summary } from '../models/NoteAndSummary.js';
 import { QuizAttempt } from '../models/Quiz.js';
 import { updateProfileSchema } from '../validators/student.validator.js';
+import { sanitizeErrorMessage } from '../utils/sanitizer.js';
 
 export class StudentController {
   /**
@@ -15,7 +16,7 @@ export class StudentController {
       const student = req.student!;
       const studentId = student._id;
 
-      // Real database counts
+      // Real database counts scoped strictly to the stored schema field `studentId`
       const [
         documentCount,
         notesCount,
@@ -23,11 +24,11 @@ export class StudentController {
         quizAttemptsCount,
         completedAttempts,
       ] = await Promise.all([
-        DocumentModel.countDocuments({ $or: [{ studentId }, { userId: studentId }] }),
-        Note.countDocuments({ userId: studentId }),
-        Summary.countDocuments({ userId: studentId }),
-        QuizAttempt.countDocuments({ userId: studentId }),
-        QuizAttempt.find({ userId: studentId, status: 'completed' })
+        DocumentModel.countDocuments({ studentId }),
+        Note.countDocuments({ studentId }),
+        Summary.countDocuments({ studentId }),
+        QuizAttempt.countDocuments({ studentId }),
+        QuizAttempt.find({ studentId, status: 'completed' })
           .select('scorePercentage timeSpentSeconds totalQuestions correctAnswers createdAt')
           .sort({ createdAt: -1 })
           .limit(10),
@@ -75,7 +76,7 @@ export class StudentController {
       }
 
       // Add recent notes if any
-      const recentNotes = await Note.find({ userId: studentId })
+      const recentNotes = await Note.find({ studentId })
         .select('title noteType createdAt')
         .sort({ createdAt: -1 })
         .limit(3);
@@ -92,7 +93,7 @@ export class StudentController {
 
       // Add recent documents if any
       const recentDocs = await DocumentModel.find({
-        $or: [{ studentId }, { userId: studentId }],
+        studentId,
       })
         .select('originalFileName createdAt pageCount')
         .sort({ createdAt: -1 })
@@ -154,7 +155,7 @@ export class StudentController {
         },
       });
     } catch (error) {
-      console.error('Error fetching dashboard overview:', error);
+      console.error('Error fetching dashboard overview:', sanitizeErrorMessage(error));
       res.status(500).json({
         success: false,
         error: {
@@ -191,7 +192,7 @@ export class StudentController {
         },
       });
     } catch (error) {
-      console.error('Error fetching student profile:', error);
+      console.error('Error fetching student profile:', sanitizeErrorMessage(error));
       res.status(500).json({
         success: false,
         error: {
@@ -263,7 +264,7 @@ export class StudentController {
         },
       });
     } catch (error) {
-      console.error('Error updating student profile:', error);
+      console.error('Error updating student profile:', sanitizeErrorMessage(error));
       res.status(500).json({
         success: false,
         error: {

@@ -3,8 +3,53 @@ import path from 'path';
 import fs from 'fs';
 import { DocumentModel } from '../models/Document.js';
 import { DocumentProcessingService } from '../services/document.service.js';
+import { sanitizeErrorMessage, sanitizeSecretStrings } from '../utils/sanitizer.js';
 
 export class DocumentController {
+  /**
+   * Strip internal storage paths and raw extracted text from any document payload
+   * before sending to API clients.
+   */
+  public static toPublicDocument(doc: unknown, includeDetails = false): Record<string, unknown> {
+    if (!doc || typeof doc !== 'object') {
+      return {};
+    }
+
+    const raw =
+      typeof (doc as { toJSON?: () => Record<string, unknown> }).toJSON === 'function'
+        ? (doc as { toJSON: () => Record<string, unknown> }).toJSON()
+        : { ...(doc as Record<string, unknown>) };
+
+    delete raw.storagePath;
+    delete raw.storedFileName;
+    delete raw.extractedText;
+    delete raw.__v;
+
+    const safeDoc: Record<string, unknown> = {
+      _id: raw._id,
+      originalFileName: raw.originalFileName,
+      fileSize: raw.fileSize,
+      pageCount: raw.pageCount,
+      processingStatus: raw.processingStatus,
+      createdAt: raw.createdAt,
+      ...(raw.updatedAt !== undefined ? { updatedAt: raw.updatedAt } : {}),
+    };
+
+    if (includeDetails) {
+      if (raw.pageMetadata !== undefined) {
+        safeDoc.pageMetadata = raw.pageMetadata;
+      }
+      if (raw.contentHash !== undefined) {
+        safeDoc.contentHash = raw.contentHash;
+      }
+      if (raw.mimeType !== undefined) {
+        safeDoc.mimeType = raw.mimeType;
+      }
+    }
+
+    return safeDoc;
+  }
+
   /**
    * POST /api/documents/upload
    * Upload and process a new PDF study document
@@ -36,23 +81,16 @@ export class DocumentController {
         success: true,
         message: 'Document uploaded and processed successfully!',
         data: {
-          document: {
-            _id: document._id,
-            originalFileName: document.originalFileName,
-            fileSize: document.fileSize,
-            pageCount: document.pageCount,
-            processingStatus: document.processingStatus,
-            pageMetadata: document.pageMetadata,
-            createdAt: document.createdAt,
-          },
+          document: DocumentController.toPublicDocument(document, true),
         },
       });
     } catch (err: unknown) {
       const statusCode = (err as any)?.statusCode || 500;
-      const message = err instanceof Error ? err.message : 'Failed to process document upload.';
+      const rawMessage = err instanceof Error ? err.message : 'Failed to process document upload.';
+      const message = sanitizeSecretStrings(rawMessage) || 'Failed to process document upload.';
 
       if (statusCode >= 500) {
-        console.error('Document upload error:', err);
+        console.error('Document upload error:', sanitizeErrorMessage(err));
       } else {
         console.warn(`[Document Upload Warning (${statusCode})]:`, message);
       }
@@ -82,11 +120,11 @@ export class DocumentController {
       res.status(200).json({
         success: true,
         data: {
-          documents,
+          documents: documents.map((doc) => DocumentController.toPublicDocument(doc, false)),
         },
       });
     } catch (err: unknown) {
-      console.error('Error listing documents:', err);
+      console.error('Error listing documents:', sanitizeErrorMessage(err));
       res.status(500).json({
         success: false,
         error: {
@@ -124,11 +162,11 @@ export class DocumentController {
       res.status(200).json({
         success: true,
         data: {
-          document,
+          document: DocumentController.toPublicDocument(document, true),
         },
       });
     } catch (err: unknown) {
-      console.error('Error fetching document:', err);
+      console.error('Error fetching document:', sanitizeErrorMessage(err));
       res.status(500).json({
         success: false,
         error: {
@@ -150,7 +188,7 @@ export class DocumentController {
 
       const document = await DocumentModel.findOne({ _id: id, studentId });
 
-      if (!document) {
+      if (!document || !document.storagePath) {
         res.status(404).json({
           success: false,
           error: {
@@ -161,7 +199,21 @@ export class DocumentController {
         return;
       }
 
+      const storageDir = path.resolve(DocumentProcessingService.getStorageDirectory());
       const filePath = path.resolve(document.storagePath);
+
+      // Guard against directory traversal outside the storage directory
+      const relativeToStorage = path.relative(storageDir, filePath);
+      if (relativeToStorage.startsWith('..') || path.isAbsolute(relativeToStorage)) {
+        res.status(404).json({
+          success: false,
+          error: {
+            message: 'File not found on storage disk.',
+            statusCode: 404,
+          },
+        });
+        return;
+      }
 
       if (!fs.existsSync(filePath)) {
         res.status(404).json({
@@ -181,7 +233,7 @@ export class DocumentController {
       res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
       res.sendFile(filePath);
     } catch (err: unknown) {
-      console.error('Error downloading document file:', err);
+      console.error('Error downloading document file:', sanitizeErrorMessage(err));
       res.status(500).json({
         success: false,
         error: {
@@ -219,7 +271,7 @@ export class DocumentController {
         message: 'Document deleted successfully and removed from study space.',
       });
     } catch (err: unknown) {
-      console.error('Error deleting document:', err);
+      console.error('Error deleting document:', sanitizeErrorMessage(err));
       res.status(500).json({
         success: false,
         error: {

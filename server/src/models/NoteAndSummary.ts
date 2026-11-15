@@ -12,6 +12,7 @@ export interface INote extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
   documentId?: mongoose.Types.ObjectId;
+  sourceJobId?: mongoose.Types.ObjectId;
   title: string;
   noteType: NoteType;
   examCode: string;
@@ -39,6 +40,7 @@ const noteSchema = new Schema<INote>(
       alias: 'userId',
     },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
+    sourceJobId: { type: Schema.Types.ObjectId, ref: 'AIJob', default: null },
     title: { type: String, required: true, trim: true },
     noteType: {
       type: String,
@@ -70,6 +72,10 @@ const noteSchema = new Schema<INote>(
 );
 
 noteSchema.index({ studentId: 1, createdAt: -1 });
+noteSchema.index(
+  { sourceJobId: 1 },
+  { unique: true, partialFilterExpression: { sourceJobId: { $type: 'objectId' } } }
+);
 
 export const Note = mongoose.model<INote>('Note', noteSchema);
 
@@ -86,6 +92,7 @@ export interface ISummary extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
   documentId?: mongoose.Types.ObjectId;
+  sourceJobId?: mongoose.Types.ObjectId;
   title: string;
   summaryType: SummaryType;
   examCode: string;
@@ -109,6 +116,7 @@ const summarySchema = new Schema<ISummary>(
       alias: 'userId',
     },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
+    sourceJobId: { type: Schema.Types.ObjectId, ref: 'AIJob', default: null },
     title: { type: String, required: true, trim: true },
     summaryType: {
       type: String,
@@ -125,6 +133,10 @@ const summarySchema = new Schema<ISummary>(
 );
 
 summarySchema.index({ studentId: 1, createdAt: -1 });
+summarySchema.index(
+  { sourceJobId: 1 },
+  { unique: true, partialFilterExpression: { sourceJobId: { $type: 'objectId' } } }
+);
 
 export const Summary = mongoose.model<ISummary>('Summary', summarySchema);
 

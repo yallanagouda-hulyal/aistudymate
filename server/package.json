@@ -14,7 +14,8 @@
     "test:ai": "tsx src/tests/ai.test.ts",
     "test:quiz": "tsx src/tests/quiz.test.ts",
     "test:security": "tsx src/tests/security.test.ts",
-    "test:ratelimit": "tsx src/tests/ratelimit.test.ts"
+    "test:ratelimit": "tsx src/tests/ratelimit.test.ts",
+    "test:reliability": "tsx src/tests/job-reliability.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.2.0",

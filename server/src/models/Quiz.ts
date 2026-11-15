@@ -17,6 +17,7 @@ export interface IQuiz extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId; // alias for studentId
   documentId: mongoose.Types.ObjectId;
+  sourceJobId?: mongoose.Types.ObjectId;
   title: string;
   numQuestions: number;
   difficulty: QuizDifficulty;
@@ -82,6 +83,11 @@ const quizSchema = new Schema<IQuiz>(
       required: true,
       index: true,
     },
+    sourceJobId: {
+      type: Schema.Types.ObjectId,
+      ref: 'AIJob',
+      default: null,
+    },
     title: { type: String, required: true, trim: true },
     numQuestions: {
       type: Number,
@@ -117,6 +123,10 @@ const quizSchema = new Schema<IQuiz>(
 
 quizSchema.index({ studentId: 1, createdAt: -1 });
 quizSchema.index({ studentId: 1, documentId: 1 });
+quizSchema.index(
+  { sourceJobId: 1 },
+  { unique: true, partialFilterExpression: { sourceJobId: { $type: 'objectId' } } }
+);
 
 export const Quiz = (mongoose.models.Quiz as mongoose.Model<IQuiz>) || mongoose.model<IQuiz>('Quiz', quizSchema);
 

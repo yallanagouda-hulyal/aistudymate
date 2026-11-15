@@ -1,5 +1,6 @@
+import crypto from 'crypto';
 import mongoose from 'mongoose';
-import { AIJob, IAIJob, AIJobType, IAIJobConfiguration } from '../models/AIJob.js';
+import { AIJob, IAIJob, AIJobType, IAIJobConfiguration, AIErrorCategory } from '../models/AIJob.js';
 import { DocumentModel, DocumentPage } from '../models/Document.js';
 import { Note, Summary } from '../models/NoteAndSummary.js';
 import { Quiz } from '../models/Quiz.js';
@@ -7,7 +8,79 @@ import { AIProviderService } from './aiProvider.service.js';
 import { env } from '../config/env.js';
 import { sanitizeErrorMessage } from '../utils/sanitizer.js';
 
+export interface ClaimJobOptions {
+  workerId?: string;
+  claimToken?: string;
+  leaseDurationMs?: number;
+  ignoreRetrySchedule?: boolean;
+}
+
+export interface ClaimedJobContext {
+  job: IAIJob;
+  claimToken: string;
+  workerId: string;
+}
+
+export interface ProcessJobOptions extends ClaimJobOptions {
+  /**
+   * Optional hook invoked after claiming and before final completion (used in concurrency tests)
+   */
+  onBeforeComplete?: (ctx: ClaimedJobContext) => Promise<void>;
+}
+
 export class AIJobProcessorService {
+  private static readonly DEFAULT_WORKER_ID = `worker-${process.pid}-${crypto.randomUUID().slice(0, 8)}`;
+
+  /**
+   * Classify an error into 'permanent' (do not retry) vs 'retryable' (transient failure)
+   */
+  public static classifyJobError(err: unknown, sanitizedMessage: string): AIErrorCategory {
+    if (err && typeof err === 'object') {
+      if ((err as any).isPermanent === true || (err as any).retryable === false) {
+        return 'permanent';
+      }
+      if ((err as any).isRetryable === true || (err as any).retryable === true) {
+        return 'retryable';
+      }
+
+      const status = (err as any).status ?? (err as any).statusCode;
+      if (status === 400 || status === 401 || status === 403 || status === 404 || status === 422) {
+        return 'permanent';
+      }
+      if (status === 408 || status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+        return 'retryable';
+      }
+    }
+
+    const permanentPatterns = [
+      'OpenAI API key is not configured',
+      'Gemini API key is not configured',
+      'Associated study document no longer exists',
+      'No selectable text found in the selected page range',
+      'Unsupported AI job type',
+      'API_KEY_INVALID',
+      'PERMISSION_DENIED',
+      'INVALID_ARGUMENT',
+      'Invalid page range',
+    ];
+
+    for (const pattern of permanentPatterns) {
+      if (sanitizedMessage.includes(pattern)) {
+        return 'permanent';
+      }
+    }
+
+    return 'retryable';
+  }
+
+  /**
+   * Compute controlled exponential backoff delay in milliseconds for retry attempt
+   */
+  public static getRetryDelayMs(attemptNumber: number): number {
+    const baseDelayMs = env.AI_MOCK_MODE ? 200 : 2000;
+    return Math.min(30000, baseDelayMs * Math.max(1, attemptNumber));
+  }
+
   /**
    * Check daily usage limit for a student (within current calendar day)
    */
@@ -22,7 +95,7 @@ export class AIJobProcessorService {
   }
 
   /**
-   * Submit an AI Job with daily limit enforcement and duplicate protection
+   * Submit an AI Job with daily limit enforcement, stale recovery, and duplicate protection
    */
   public static async submitJob(params: {
     studentId: string;
@@ -72,7 +145,10 @@ export class AIJobProcessorService {
       throw err;
     }
 
-    // 3. Prevent duplicate active jobs for identical document and jobType
+    // 3. Recover any expired stale jobs before checking for existing active jobs
+    await this.recoverStaleJobs();
+
+    // 4. Prevent duplicate active jobs for identical student, document and jobType
     const existingActive = await AIJob.findOne({
       studentId,
       documentId,
@@ -81,7 +157,7 @@ export class AIJobProcessorService {
     });
 
     if (existingActive) {
-      // If the job is pending, ensure processing is active
+      // If the job is pending, ensure processing is triggered asynchronously
       if (existingActive.status === 'pending') {
         setImmediate(() => {
           this.processJob(existingActive._id.toString()).catch((err) => {
@@ -90,27 +166,10 @@ export class AIJobProcessorService {
         });
       }
 
-      // If the job has been stuck in processing for > 3 minutes (e.g. server crash), reset to pending and resume
-      const threeMinutesAgo = new Date(Date.now() - 3 * 60 * 1000);
-      if (
-        existingActive.status === 'processing' &&
-        existingActive.updatedAt &&
-        new Date(existingActive.updatedAt) < threeMinutesAgo
-      ) {
-        existingActive.status = 'pending';
-        existingActive.progressPercentage = 10;
-        await existingActive.save();
-        setImmediate(() => {
-          this.processJob(existingActive._id.toString()).catch((err) => {
-            console.error(`[AIJobProcessor] Resuming stalled job ${existingActive._id}:`, sanitizeErrorMessage(err));
-          });
-        });
-      }
-
       return { job: existingActive, isDuplicate: true };
     }
 
-    // 4. Create persistent AIJob record
+    // 5. Create persistent AIJob record
     const job = await AIJob.create({
       studentId,
       documentId,
@@ -119,10 +178,16 @@ export class AIJobProcessorService {
       status: 'pending',
       progressPercentage: 5,
       attempts: 0,
-      maxAttempts: 3,
+      maxAttempts: env.AI_JOB_MAX_ATTEMPTS || 3,
+      claimedBy: null,
+      claimToken: null,
+      claimedAt: null,
+      processingStartedAt: null,
+      leaseExpiresAt: null,
+      nextRetryAt: null,
     });
 
-    // 5. Asynchronously trigger worker/processor without blocking HTTP response
+    // 6. Asynchronously trigger worker/processor without blocking HTTP response
     setImmediate(() => {
       this.processJob(job._id.toString()).catch((err) => {
         console.error(`[AIJobProcessor] Job ${job._id} async processing failed:`, sanitizeErrorMessage(err));
@@ -133,29 +198,393 @@ export class AIJobProcessorService {
   }
 
   /**
-   * Process a single AI Job
+   * Atomically claim a specific pending job by ID.
+   * Guarantees that at most ONE competing worker can win the claim.
    */
-  public static async processJob(jobId: string): Promise<IAIJob | null> {
-    // Atomically find and mark as processing
-    const job = await AIJob.findOneAndUpdate(
-      { _id: jobId, status: { $in: ['pending', 'processing'] } },
-      { status: 'processing', progressPercentage: 20 },
+  public static async claimJob(
+    jobId: string,
+    options?: ClaimJobOptions
+  ): Promise<ClaimedJobContext | null> {
+    const workerId = options?.workerId || this.DEFAULT_WORKER_ID;
+    const claimToken = options?.claimToken || crypto.randomUUID();
+    const now = new Date();
+    const leaseDurationMs = options?.leaseDurationMs ?? env.AI_JOB_STALE_TIMEOUT_MS;
+    const leaseExpiresAt = new Date(now.getTime() + leaseDurationMs);
+
+    const filter: Record<string, unknown> = {
+      _id: jobId,
+      status: 'pending',
+      resultId: null,
+      $expr: { $lt: ['$attempts', '$maxAttempts'] },
+    };
+
+    if (!options?.ignoreRetrySchedule) {
+      filter.$or = [
+        { nextRetryAt: null },
+        { nextRetryAt: { $exists: false } },
+        { nextRetryAt: { $lte: now } },
+      ];
+    }
+
+    const claimedJob = await AIJob.findOneAndUpdate(
+      filter,
+      {
+        $set: {
+          status: 'processing',
+          claimedBy: workerId,
+          claimToken,
+          claimedAt: now,
+          processingStartedAt: now,
+          leaseExpiresAt,
+          progressPercentage: 20,
+          nextRetryAt: null,
+        },
+        $inc: { attempts: 1 },
+      },
       { new: true }
     );
 
-    if (!job) {
+    if (!claimedJob) {
       return null;
     }
+
+    return {
+      job: claimedJob,
+      claimToken,
+      workerId,
+    };
+  }
+
+  /**
+   * Atomically claim the oldest eligible pending job in the queue.
+   */
+  public static async claimNextPendingJob(
+    options?: ClaimJobOptions
+  ): Promise<ClaimedJobContext | null> {
+    const workerId = options?.workerId || this.DEFAULT_WORKER_ID;
+    const claimToken = options?.claimToken || crypto.randomUUID();
+    const now = new Date();
+    const leaseDurationMs = options?.leaseDurationMs ?? env.AI_JOB_STALE_TIMEOUT_MS;
+    const leaseExpiresAt = new Date(now.getTime() + leaseDurationMs);
+
+    const claimedJob = await AIJob.findOneAndUpdate(
+      {
+        status: 'pending',
+        resultId: null,
+        $expr: { $lt: ['$attempts', '$maxAttempts'] },
+        $or: [
+          { nextRetryAt: null },
+          { nextRetryAt: { $exists: false } },
+          { nextRetryAt: { $lte: now } },
+        ],
+      },
+      {
+        $set: {
+          status: 'processing',
+          claimedBy: workerId,
+          claimToken,
+          claimedAt: now,
+          processingStartedAt: now,
+          leaseExpiresAt,
+          progressPercentage: 20,
+          nextRetryAt: null,
+        },
+        $inc: { attempts: 1 },
+      },
+      {
+        sort: { createdAt: 1 },
+        new: true,
+      }
+    );
+
+    if (!claimedJob) {
+      return null;
+    }
+
+    return {
+      job: claimedJob,
+      claimToken,
+      workerId,
+    };
+  }
+
+  /**
+   * Update job progress only if the caller still holds the active claimToken.
+   * Also refreshes the lease expiration timestamp.
+   */
+  public static async updateJobProgressWithOwnership(
+    jobId: string,
+    claimToken: string,
+    progressPercentage: number,
+    leaseDurationMs?: number
+  ): Promise<IAIJob | null> {
+    const now = new Date();
+    const duration = leaseDurationMs ?? env.AI_JOB_STALE_TIMEOUT_MS;
+    const leaseExpiresAt = new Date(now.getTime() + duration);
+
+    return AIJob.findOneAndUpdate(
+      {
+        _id: jobId,
+        status: 'processing',
+        claimToken,
+      },
+      {
+        $set: {
+          progressPercentage,
+          leaseExpiresAt,
+        },
+      },
+      { new: true }
+    );
+  }
+
+  /**
+   * Atomically mark a job as completed ONLY if the caller still owns the active claimToken.
+   * Prevents a stale or preempted worker from overwriting a job it no longer owns.
+   */
+  public static async completeJobWithOwnership(params: {
+    jobId: string;
+    claimToken: string;
+    resultId: mongoose.Types.ObjectId;
+    usage: {
+      inputTokens: number;
+      outputTokens: number;
+      estimatedCost: number;
+    };
+  }): Promise<IAIJob | null> {
+    const { jobId, claimToken, resultId, usage } = params;
+
+    return AIJob.findOneAndUpdate(
+      {
+        _id: jobId,
+        status: 'processing',
+        claimToken,
+      },
+      {
+        $set: {
+          status: 'completed',
+          resultId,
+          estimatedInputTokens: usage.inputTokens,
+          estimatedOutputTokens: usage.outputTokens,
+          estimatedCost: usage.estimatedCost,
+          progressPercentage: 100,
+          completedAt: new Date(),
+          errorMessage: null,
+          lastErrorCategory: null,
+          leaseExpiresAt: null,
+          nextRetryAt: null,
+        },
+      },
+      { new: true }
+    );
+  }
+
+  /**
+   * Atomically transition a failed job attempt to either 'pending' (for retryable errors with attempts remaining)
+   * or 'failed' (for permanent errors or exhausted retries), guarded by claimToken ownership.
+   */
+  public static async failOrRetryJobWithOwnership(params: {
+    job: IAIJob;
+    claimToken: string;
+    error: unknown;
+  }): Promise<IAIJob | null> {
+    const { job, claimToken, error } = params;
+    const sanitizedMsg = sanitizeErrorMessage(error);
+    const errorCategory = this.classifyJobError(error, sanitizedMsg);
+
+    const canRetry = errorCategory === 'retryable' && job.attempts < job.maxAttempts;
+
+    if (canRetry) {
+      const retryDelayMs = this.getRetryDelayMs(job.attempts);
+      const nextRetryAt = new Date(Date.now() + retryDelayMs);
+
+      const updatedJob = await AIJob.findOneAndUpdate(
+        {
+          _id: job._id,
+          status: 'processing',
+          claimToken,
+        },
+        {
+          $set: {
+            status: 'pending',
+            progressPercentage: 10,
+            errorMessage: `Attempt ${job.attempts} failed: ${sanitizedMsg}. Will retry.`,
+            lastErrorCategory: 'retryable',
+            claimedBy: null,
+            claimToken: null,
+            leaseExpiresAt: null,
+            nextRetryAt,
+          },
+        },
+        { new: true }
+      );
+
+      if (updatedJob) {
+        setTimeout(() => {
+          if (mongoose.connection.readyState !== 1) return;
+          AIJobProcessorService.processJob(job._id.toString()).catch((err) => {
+            console.error(`[AIJobProcessor] Scheduled retry for job ${job._id} failed:`, sanitizeErrorMessage(err));
+          });
+        }, retryDelayMs).unref?.();
+      }
+
+      return updatedJob;
+    }
+
+    // Terminal failure (either permanent error or maxAttempts reached)
+    return AIJob.findOneAndUpdate(
+      {
+        _id: job._id,
+        status: 'processing',
+        claimToken,
+      },
+      {
+        $set: {
+          status: 'failed',
+          errorMessage: sanitizedMsg,
+          lastErrorCategory: errorCategory,
+          claimedBy: null,
+          claimToken: null,
+          leaseExpiresAt: null,
+          nextRetryAt: null,
+        },
+      },
+      { new: true }
+    );
+  }
+
+  /**
+   * Recover stale jobs that have been stuck in 'processing' beyond their lease expiration.
+   * Uses atomic conditional updates per job so multiple workers cannot double-recover
+   * the same job or steal a job from an active worker whose lease is still valid.
+   */
+  public static async recoverStaleJobs(
+    staleTimeoutMs: number = env.AI_JOB_STALE_TIMEOUT_MS
+  ): Promise<{ reclaimedToPending: number; markedFailed: number }> {
+    const now = new Date();
+    const legacyCutoff = new Date(now.getTime() - staleTimeoutMs);
+
+    const expiredFilter = {
+      status: 'processing' as const,
+      $or: [
+        { leaseExpiresAt: { $ne: null, $lte: now } },
+        {
+          leaseExpiresAt: null,
+          processingStartedAt: { $ne: null, $lte: legacyCutoff },
+        },
+        {
+          leaseExpiresAt: null,
+          processingStartedAt: null,
+          updatedAt: { $lte: legacyCutoff },
+        },
+      ],
+    };
+
+    const staleCandidates = await AIJob.find(expiredFilter).limit(50);
+
+    let reclaimedToPending = 0;
+    let markedFailed = 0;
+
+    for (const candidate of staleCandidates) {
+      const canRetry = candidate.attempts < candidate.maxAttempts;
+
+      // Match the exact status, claimToken, and expired lease condition atomically
+      const atomicFilter: Record<string, unknown> = {
+        _id: candidate._id,
+        status: 'processing',
+        claimToken: candidate.claimToken ?? null,
+        $or: expiredFilter.$or,
+      };
+
+      if (canRetry) {
+        const reclaimed = await AIJob.findOneAndUpdate(
+          atomicFilter,
+          {
+            $set: {
+              status: 'pending',
+              progressPercentage: 10,
+              errorMessage: `Attempt ${candidate.attempts} timed out in processing. Reclaimed for retry.`,
+              lastErrorCategory: 'retryable',
+              claimedBy: null,
+              claimToken: null,
+              leaseExpiresAt: null,
+              nextRetryAt: now,
+            },
+          },
+          { new: true }
+        );
+
+        if (reclaimed) {
+          reclaimedToPending += 1;
+        }
+      } else {
+        const failed = await AIJob.findOneAndUpdate(
+          atomicFilter,
+          {
+            $set: {
+              status: 'failed',
+              errorMessage: `Job timed out in processing after ${candidate.attempts} attempt(s) and reached maximum retry limit.`,
+              lastErrorCategory: 'retryable',
+              claimedBy: null,
+              claimToken: null,
+              leaseExpiresAt: null,
+              nextRetryAt: null,
+            },
+          },
+          { new: true }
+        );
+
+        if (failed) {
+          markedFailed += 1;
+        }
+      }
+    }
+
+    return { reclaimedToPending, markedFailed };
+  }
+
+  /**
+   * Process a single AI Job by ID (claims it atomically first, then executes)
+   */
+  public static async processJob(
+    jobId: string,
+    options?: ProcessJobOptions
+  ): Promise<IAIJob | null> {
+    const claimed = await this.claimJob(jobId, {
+      ...options,
+      // Explicit processJob(jobId) calls can claim immediately if pending
+      ignoreRetrySchedule: options?.ignoreRetrySchedule ?? true,
+    });
+
+    if (!claimed) {
+      return null;
+    }
+
+    return this.executeClaimedJob(claimed, options);
+  }
+
+  /**
+   * Execute an already-claimed job context with strict claimToken ownership verification
+   * and idempotent resource persistence.
+   */
+  public static async executeClaimedJob(
+    claimed: ClaimedJobContext,
+    options?: ProcessJobOptions
+  ): Promise<IAIJob | null> {
+    const { job, claimToken } = claimed;
+    const jobId = job._id.toString();
 
     try {
       // 1. Fetch document and page chunks
       const document = await DocumentModel.findById(job.documentId);
       if (!document) {
-        throw new Error('Associated study document no longer exists.');
+        const notFoundErr: any = new Error('Associated study document no longer exists.');
+        notFoundErr.isPermanent = true;
+        throw notFoundErr;
       }
 
       // 2. Extract targeted page text chunks
-      const pageQuery: any = { documentId: document._id };
+      const pageQuery: Record<string, unknown> = { documentId: document._id };
       const { pageRange } = job.configuration;
 
       if (pageRange && !pageRange.allPages && pageRange.startPage && pageRange.endPage) {
@@ -175,18 +604,27 @@ export class AIJobProcessorService {
           text: p.cleanedText || p.rawText,
         }));
       } else if (document.extractedText) {
-        // Fallback to split full text if individual pages aren't populated
         pages = [{ pageNumber: 1, text: document.extractedText }];
       }
 
-      if (pages.length === 0) {
-        throw new Error('No selectable text found in the selected page range.');
+      if (pages.length === 0 || pages.every((p) => !p.text || p.text.trim().length === 0)) {
+        const emptyErr: any = new Error('No selectable text found in the selected page range.');
+        emptyErr.isPermanent = true;
+        throw emptyErr;
       }
 
-      job.progressPercentage = 50;
-      await job.save();
+      // Verify ownership before invoking external LLM provider
+      const stillOwnedBeforeLLM = await this.updateJobProgressWithOwnership(
+        jobId,
+        claimToken,
+        50,
+        options?.leaseDurationMs
+      );
+      if (!stillOwnedBeforeLLM) {
+        return null;
+      }
 
-      // 3. Dispatch to AI Provider Service
+      // 3. Dispatch to AI Provider Service and persist idempotently
       if (job.jobType === 'notes') {
         const noteType = job.configuration.noteType || 'detailed';
         const targetExam = job.configuration.targetExam || 'Competitive Exams';
@@ -199,34 +637,60 @@ export class AIJobProcessorService {
           customFocus: job.configuration.customFocus,
         });
 
-        job.progressPercentage = 80;
-        await job.save();
+        const stillOwnedAfterLLM = await this.updateJobProgressWithOwnership(
+          jobId,
+          claimToken,
+          80,
+          options?.leaseDurationMs
+        );
+        if (!stillOwnedAfterLLM) {
+          return null;
+        }
 
-        // Save Note to MongoDB
-        const note = await Note.create({
-          studentId: job.studentId,
-          documentId: document._id,
-          title: output.title,
-          noteType,
-          content: output.content,
-          contentMarkdown: output.content,
-          keyPoints: output.keyPoints,
-          definitions: output.definitions,
-          formulas: output.formulas,
-          pageReferences: output.pageReferences,
-          sourcePageReferences: output.pageReferences,
+        if (options?.onBeforeComplete) {
+          await options.onBeforeComplete(claimed);
+        }
+
+        // Verify ownership right before creating the Note document
+        const currentJobState = await AIJob.findOne({
+          _id: job._id,
+          status: 'processing',
+          claimToken,
+        });
+        if (!currentJobState) {
+          return null;
+        }
+
+        // Idempotent upsert keyed by sourceJobId to prevent duplicate Note creation for the same job
+        const note = await Note.findOneAndUpdate(
+          { sourceJobId: job._id },
+          {
+            $setOnInsert: {
+              studentId: job.studentId,
+              documentId: document._id,
+              sourceJobId: job._id,
+              title: output.title,
+              noteType,
+              content: output.content,
+              contentMarkdown: output.content,
+              keyPoints: output.keyPoints,
+              definitions: output.definitions,
+              formulas: output.formulas,
+              pageReferences: output.pageReferences,
+              sourcePageReferences: output.pageReferences,
+            },
+          },
+          { upsert: true, new: true }
+        );
+
+        const completedJob = await this.completeJobWithOwnership({
+          jobId,
+          claimToken,
+          resultId: note._id as mongoose.Types.ObjectId,
+          usage,
         });
 
-        job.resultId = note._id as any;
-        job.estimatedInputTokens = usage.inputTokens;
-        job.estimatedOutputTokens = usage.outputTokens;
-        job.estimatedCost = usage.estimatedCost;
-        job.progressPercentage = 100;
-        job.status = 'completed';
-        job.completedAt = new Date();
-        await job.save();
-
-        return job;
+        return completedJob;
       } else if (job.jobType === 'summary') {
         const summaryType = job.configuration.summaryType || 'short';
         const targetExam = job.configuration.targetExam || 'Competitive Exams';
@@ -238,32 +702,57 @@ export class AIJobProcessorService {
           targetExam,
         });
 
-        job.progressPercentage = 80;
-        await job.save();
+        const stillOwnedAfterLLM = await this.updateJobProgressWithOwnership(
+          jobId,
+          claimToken,
+          80,
+          options?.leaseDurationMs
+        );
+        if (!stillOwnedAfterLLM) {
+          return null;
+        }
 
-        // Save Summary to MongoDB
-        const summary = await Summary.create({
-          studentId: job.studentId,
-          documentId: document._id,
-          title: output.title,
-          summaryType,
-          content: output.content,
-          summaryText: output.content,
-          keyTakeaways: output.keyTakeaways,
-          pageReferences: output.pageReferences,
-          sourcePageReferences: output.pageReferences,
+        if (options?.onBeforeComplete) {
+          await options.onBeforeComplete(claimed);
+        }
+
+        const currentJobState = await AIJob.findOne({
+          _id: job._id,
+          status: 'processing',
+          claimToken,
+        });
+        if (!currentJobState) {
+          return null;
+        }
+
+        // Idempotent upsert keyed by sourceJobId to prevent duplicate Summary creation for the same job
+        const summary = await Summary.findOneAndUpdate(
+          { sourceJobId: job._id },
+          {
+            $setOnInsert: {
+              studentId: job.studentId,
+              documentId: document._id,
+              sourceJobId: job._id,
+              title: output.title,
+              summaryType,
+              content: output.content,
+              summaryText: output.content,
+              keyTakeaways: output.keyTakeaways,
+              pageReferences: output.pageReferences,
+              sourcePageReferences: output.pageReferences,
+            },
+          },
+          { upsert: true, new: true }
+        );
+
+        const completedJob = await this.completeJobWithOwnership({
+          jobId,
+          claimToken,
+          resultId: summary._id as mongoose.Types.ObjectId,
+          usage,
         });
 
-        job.resultId = summary._id as any;
-        job.estimatedInputTokens = usage.inputTokens;
-        job.estimatedOutputTokens = usage.outputTokens;
-        job.estimatedCost = usage.estimatedCost;
-        job.progressPercentage = 100;
-        job.status = 'completed';
-        job.completedAt = new Date();
-        await job.save();
-
-        return job;
+        return completedJob;
       } else if (job.jobType === 'quiz') {
         const numQuestions = (job.configuration.numQuestions as 5 | 10 | 15 | 20) || 10;
         const difficulty = job.configuration.difficulty || 'medium';
@@ -278,72 +767,77 @@ export class AIJobProcessorService {
           customFocus: job.configuration.customFocus,
         });
 
-        job.progressPercentage = 80;
-        await job.save();
+        const stillOwnedAfterLLM = await this.updateJobProgressWithOwnership(
+          jobId,
+          claimToken,
+          80,
+          options?.leaseDurationMs
+        );
+        if (!stillOwnedAfterLLM) {
+          return null;
+        }
 
-        // Save Quiz in MongoDB
-        const quiz = await Quiz.create({
-          studentId: job.studentId,
-          documentId: document._id,
-          title: output.title,
-          numQuestions: output.questions.length,
-          difficulty,
-          targetExam,
-          customFocus: job.configuration.customFocus,
-          pageRange: job.configuration.pageRange || { allPages: true },
-          questions: output.questions,
-          totalAttemptsCount: 0,
-          highestScore: 0,
+        if (options?.onBeforeComplete) {
+          await options.onBeforeComplete(claimed);
+        }
+
+        const currentJobState = await AIJob.findOne({
+          _id: job._id,
+          status: 'processing',
+          claimToken,
+        });
+        if (!currentJobState) {
+          return null;
+        }
+
+        // Idempotent upsert keyed by sourceJobId to prevent duplicate Quiz creation for the same job
+        const quiz = await Quiz.findOneAndUpdate(
+          { sourceJobId: job._id },
+          {
+            $setOnInsert: {
+              studentId: job.studentId,
+              documentId: document._id,
+              sourceJobId: job._id,
+              title: output.title,
+              numQuestions: output.questions.length,
+              difficulty,
+              targetExam,
+              customFocus: job.configuration.customFocus,
+              pageRange: job.configuration.pageRange || { allPages: true },
+              questions: output.questions,
+              totalAttemptsCount: 0,
+              highestScore: 0,
+            },
+          },
+          { upsert: true, new: true }
+        );
+
+        const completedJob = await this.completeJobWithOwnership({
+          jobId,
+          claimToken,
+          resultId: quiz._id as mongoose.Types.ObjectId,
+          usage,
         });
 
-        job.resultId = quiz._id as any;
-        job.estimatedInputTokens = usage.inputTokens;
-        job.estimatedOutputTokens = usage.outputTokens;
-        job.estimatedCost = usage.estimatedCost;
-        job.progressPercentage = 100;
-        job.status = 'completed';
-        job.completedAt = new Date();
-        await job.save();
-
-        return job;
+        return completedJob;
       }
 
-      throw new Error(`Unsupported AI job type: ${job.jobType}`);
+      const unsupportedErr: any = new Error(`Unsupported AI job type: ${job.jobType}`);
+      unsupportedErr.isPermanent = true;
+      throw unsupportedErr;
     } catch (err: unknown) {
-      job.attempts = (job.attempts || 0) + 1;
-      const sanitizedMsg = sanitizeErrorMessage(err);
-
-      if (
-        job.attempts < job.maxAttempts &&
-        !sanitizedMsg.includes('OpenAI API key is not configured') &&
-        !sanitizedMsg.includes('Gemini API key is not configured')
-      ) {
-        job.status = 'pending';
-        job.errorMessage = `Attempt ${job.attempts} failed: ${sanitizedMsg}. Will retry.`;
-        await job.save();
-
-        // Schedule automatic background retry with exponential delay
-        const retryDelay = 2000 * job.attempts;
-        setTimeout(() => {
-          if (mongoose.connection.readyState !== 1) return;
-          AIJobProcessorService.processJob(job._id.toString()).catch((err) => {
-            console.error(`[AIJobProcessor] Scheduled retry for job ${job._id} failed:`, sanitizeErrorMessage(err));
-          });
-        }, retryDelay);
-      } else {
-        job.status = 'failed';
-        job.errorMessage = sanitizedMsg;
-        await job.save();
-      }
-
-      return job;
+      return this.failOrRetryJobWithOwnership({
+        job,
+        claimToken,
+        error: err,
+      });
     }
   }
 
   private static queueIntervalId: NodeJS.Timeout | null = null;
 
   /**
-   * Start standing background queue processor that periodically handles pending or stalled jobs
+   * Start standing background queue processor that periodically recovers stale jobs and processes pending jobs
    */
   public static startBackgroundQueue(intervalMs = 10000): void {
     if (this.queueIntervalId) return;
@@ -353,7 +847,7 @@ export class AIJobProcessorService {
         if (mongoose.connection.readyState !== 1) return;
         await this.pollAndProcessNextJob();
       } catch (err) {
-        console.error('[AIJobProcessor] Background queue poll error:', err);
+        console.error('[AIJobProcessor] Background queue poll error:', sanitizeErrorMessage(err));
       }
     }, intervalMs);
 
@@ -363,7 +857,7 @@ export class AIJobProcessorService {
         if (mongoose.connection.readyState !== 1) return;
         await this.pollAndProcessNextJob();
       } catch (err) {
-        console.error('[AIJobProcessor] Initial queue check error:', err);
+        console.error('[AIJobProcessor] Initial queue check error:', sanitizeErrorMessage(err));
       }
     });
   }
@@ -376,15 +870,17 @@ export class AIJobProcessorService {
   }
 
   /**
-   * Find next pending job for background worker poll
+   * Recover any expired stale jobs and atomically claim + execute the next eligible pending job
    */
-  public static async pollAndProcessNextJob(): Promise<boolean> {
-    const pendingJob = await AIJob.findOne({ status: 'pending' }).sort({ createdAt: 1 });
-    if (!pendingJob) {
+  public static async pollAndProcessNextJob(options?: ClaimJobOptions): Promise<boolean> {
+    await this.recoverStaleJobs();
+
+    const claimed = await this.claimNextPendingJob(options);
+    if (!claimed) {
       return false;
     }
 
-    await this.processJob(pendingJob._id.toString());
+    await this.executeClaimedJob(claimed, options);
     return true;
   }
 }

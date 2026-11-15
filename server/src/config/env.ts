@@ -96,6 +96,8 @@ export const baseEnvSchema = z.object({
   AI_MOCK_MODE: z.string().default('false').transform((val) => val === 'true' || val === '1'),
   MAX_PDF_FILE_SIZE_MB: z.string().default('5').transform((val) => parseInt(val, 10)),
   MAX_PDF_PAGES: z.string().default('25').transform((val) => parseInt(val, 10)),
+  AI_JOB_STALE_TIMEOUT_MS: z.string().default('180000').transform((val) => parseInt(val, 10)),
+  AI_JOB_MAX_ATTEMPTS: z.string().default('3').transform((val) => parseInt(val, 10)),
 });
 
 export const envSchema = baseEnvSchema

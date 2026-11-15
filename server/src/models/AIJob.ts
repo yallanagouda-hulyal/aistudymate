@@ -2,6 +2,7 @@ import mongoose, { Document as MongooseDocument, Schema } from 'mongoose';
 
 export type AIJobType = 'notes' | 'summary' | 'quiz';
 export type AIJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
+export type AIErrorCategory = 'retryable' | 'permanent';
 
 export interface IAIJobConfiguration {
   noteType?: 'short' | 'detailed' | 'chapter_wise' | 'key_points' | 'definitions';
@@ -26,14 +27,21 @@ export interface IAIJob extends MongooseDocument {
   configuration: IAIJobConfiguration;
   status: AIJobStatus;
   progressPercentage: number;
-  resultId?: mongoose.Types.ObjectId;
-  errorMessage?: string;
+  resultId?: mongoose.Types.ObjectId | null;
+  errorMessage?: string | null;
+  lastErrorCategory?: AIErrorCategory | null;
   attempts: number;
   maxAttempts: number;
+  claimedBy?: string | null;
+  claimToken?: string | null;
+  claimedAt?: Date | null;
+  processingStartedAt?: Date | null;
+  leaseExpiresAt?: Date | null;
+  nextRetryAt?: Date | null;
   estimatedInputTokens: number;
   estimatedOutputTokens: number;
   estimatedCost: number; // in USD
-  completedAt?: Date;
+  completedAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -84,6 +92,11 @@ const aiJobSchema = new Schema<IAIJob>(
       type: String,
       default: null,
     },
+    lastErrorCategory: {
+      type: String,
+      enum: ['retryable', 'permanent', null],
+      default: null,
+    },
     attempts: {
       type: Number,
       default: 0,
@@ -91,6 +104,30 @@ const aiJobSchema = new Schema<IAIJob>(
     maxAttempts: {
       type: Number,
       default: 3,
+    },
+    claimedBy: {
+      type: String,
+      default: null,
+    },
+    claimToken: {
+      type: String,
+      default: null,
+    },
+    claimedAt: {
+      type: Date,
+      default: null,
+    },
+    processingStartedAt: {
+      type: Date,
+      default: null,
+    },
+    leaseExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    nextRetryAt: {
+      type: Date,
+      default: null,
     },
     estimatedInputTokens: {
       type: Number,
@@ -106,6 +143,7 @@ const aiJobSchema = new Schema<IAIJob>(
     },
     completedAt: {
       type: Date,
+      default: null,
     },
   },
   {
@@ -115,6 +153,8 @@ const aiJobSchema = new Schema<IAIJob>(
 
 aiJobSchema.index({ studentId: 1, createdAt: -1 });
 aiJobSchema.index({ status: 1, createdAt: 1 });
+aiJobSchema.index({ status: 1, nextRetryAt: 1, createdAt: 1 });
+aiJobSchema.index({ status: 1, leaseExpiresAt: 1 });
 aiJobSchema.index({ studentId: 1, documentId: 1, jobType: 1, status: 1 });
 
 export const AIJob = mongoose.model<IAIJob>('AIJob', aiJobSchema);

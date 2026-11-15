@@ -5,54 +5,50 @@ import { env } from '../config/env.js';
 import { sanitizeSecretStrings } from '../utils/sanitizer.js';
 
 // Structured Output Zod Schemas
+export const AINoteDefinitionSchema = z.object({
+  term: z.string().trim().min(2, 'Definition term must be at least 2 characters').max(200),
+  explanation: z.string().trim().min(5, 'Definition explanation must be at least 5 characters').max(2000),
+});
+
+export const AINoteFormulaSchema = z.object({
+  name: z.string().trim().min(2, 'Formula name must be at least 2 characters').max(200),
+  formula: z.string().trim().min(1, 'Formula expression is required').max(1000),
+  context: z.string().trim().max(1000).optional(),
+});
+
 export const AINoteOutputSchema = z.object({
-  title: z.string().min(3),
-  content: z.string().min(20),
-  keyPoints: z.array(z.string()).default([]),
-  definitions: z
-    .array(
-      z.object({
-        term: z.string(),
-        explanation: z.string(),
-      })
-    )
-    .default([]),
-  formulas: z
-    .array(
-      z.object({
-        name: z.string(),
-        formula: z.string(),
-        context: z.string().optional(),
-      })
-    )
-    .default([]),
-  pageReferences: z.array(z.number().int()).default([]),
+  title: z.string().trim().min(3, 'Note title must be at least 3 characters').max(300),
+  content: z.string().trim().min(40, 'Note content must be at least 40 characters').max(100000),
+  keyPoints: z.array(z.string().trim().min(3)).max(50).default([]),
+  definitions: z.array(AINoteDefinitionSchema).max(50).default([]),
+  formulas: z.array(AINoteFormulaSchema).max(50).default([]),
+  pageReferences: z.array(z.number().int().min(1)).max(100).default([]),
 });
 
 export type AINoteOutput = z.infer<typeof AINoteOutputSchema>;
 
 export const AISummaryOutputSchema = z.object({
-  title: z.string().min(3),
-  content: z.string().min(20),
-  keyTakeaways: z.array(z.string()).default([]),
-  pageReferences: z.array(z.number().int()).default([]),
+  title: z.string().trim().min(3, 'Summary title must be at least 3 characters').max(300),
+  content: z.string().trim().min(40, 'Summary content must be at least 40 characters').max(50000),
+  keyTakeaways: z.array(z.string().trim().min(5)).min(1, 'Summary must include at least 1 key takeaway').max(30),
+  pageReferences: z.array(z.number().int().min(1)).max(100).default([]),
 });
 
 export type AISummaryOutput = z.infer<typeof AISummaryOutputSchema>;
 
 // Phase 7 Quiz Output Schemas
 export const AIQuizQuestionSchema = z.object({
-  questionText: z.string().min(5),
-  options: z.array(z.string().min(1)).length(4), // exactly 4 options
+  questionText: z.string().trim().min(10, 'Question stem must be at least 10 characters').max(1000),
+  options: z.array(z.string().trim().min(1, 'Option cannot be empty').max(500)).length(4, 'Each question must have exactly 4 options'),
   correctOptionIndex: z.number().int().min(0).max(3), // exactly one correct index (0, 1, 2, or 3)
-  explanation: z.string().min(5),
+  explanation: z.string().trim().min(10, 'Explanation must be at least 10 characters').max(2000),
   sourcePageNumber: z.number().int().min(1),
   difficulty: z.enum(['easy', 'medium', 'hard']).optional().default('medium'),
 });
 
 export const AIQuizOutputSchema = z.object({
-  title: z.string().min(3),
-  questions: z.array(AIQuizQuestionSchema).min(1),
+  title: z.string().trim().min(3, 'Quiz title must be at least 3 characters').max(300),
+  questions: z.array(AIQuizQuestionSchema).min(1).max(25),
 });
 
 export type AIQuizQuestion = z.infer<typeof AIQuizQuestionSchema>;
@@ -68,6 +64,9 @@ export interface GenerationUsageResult {
 export class AIProviderService {
   private static openAIClient: OpenAI | null = null;
   private static geminiClient: GoogleGenAI | null = null;
+
+  public static readonly MIN_SOURCE_TEXT_CHARS = 40;
+  public static readonly MIN_SOURCE_WORD_COUNT = 8;
 
   private static getOpenAIClient(): OpenAI {
     if (!this.openAIClient) {
@@ -100,16 +99,285 @@ export class AIProviderService {
   }
 
   /**
-   * Safe JSON parse with markdown fence and control character cleaning
+   * Verify that the supplied pages contain sufficient meaningful educational text
+   * before invoking the AI provider or producing study material.
+   * Throws a permanent error (statusCode 422, isPermanent: true) if insufficient.
    */
-  private static parseJsonSafely(raw: string): any {
+  public static validateSourcePagesSufficiency(
+    pages: Array<{ pageNumber: number; text: string }>,
+    featureName: 'notes' | 'summary' | 'quiz' = 'notes'
+  ): { validPageNumbers: number[]; combinedText: string; wordCount: number } {
+    if (!Array.isArray(pages) || pages.length === 0) {
+      const err: any = new Error('No selectable text found in the selected page range.');
+      err.statusCode = 422;
+      err.isPermanent = true;
+      throw err;
+    }
+
+    const nonEmptyPages = pages.filter(
+      (p) =>
+        typeof p.pageNumber === 'number' &&
+        Number.isInteger(p.pageNumber) &&
+        p.pageNumber >= 1 &&
+        typeof p.text === 'string' &&
+        p.text.trim().length > 0
+    );
+
+    if (nonEmptyPages.length === 0) {
+      const err: any = new Error('No selectable text found in the selected page range.');
+      err.statusCode = 422;
+      err.isPermanent = true;
+      throw err;
+    }
+
+    const combinedText = nonEmptyPages.map((p) => p.text.trim()).join(' ').replace(/\s+/g, ' ').trim();
+    const words = combinedText.split(' ').filter((w) => /[a-zA-Z0-9]{2,}/.test(w));
+
+    if (combinedText.length < this.MIN_SOURCE_TEXT_CHARS || words.length < this.MIN_SOURCE_WORD_COUNT) {
+      const err: any = new Error(
+        `Insufficient source content to generate accurate ${featureName}. The selected pages contain only ${words.length} meaningful word(s) (${combinedText.length} characters); at least ${this.MIN_SOURCE_WORD_COUNT} words and ${this.MIN_SOURCE_TEXT_CHARS} characters of study text are required.`
+      );
+      err.statusCode = 422;
+      err.isPermanent = true;
+      throw err;
+    }
+
+    const validPageNumbers = Array.from(new Set(nonEmptyPages.map((p) => p.pageNumber))).sort((a, b) => a - b);
+
+    return {
+      validPageNumbers,
+      combinedText,
+      wordCount: words.length,
+    };
+  }
+
+  /**
+   * Verify and normalize page references against the exact pages supplied to the prompt.
+   * Rejects invented/out-of-range page citations when strict=true or when all citations are fabricated.
+   */
+  public static validateAndNormalizePageReferences(
+    pageReferences: number[],
+    validPageNumbers: number[],
+    options: { rejectOutOfBounds?: boolean } = { rejectOutOfBounds: true }
+  ): number[] {
+    const validSet = new Set(validPageNumbers);
+    if (validSet.size === 0) {
+      throw new Error('Cannot validate page references without valid source page numbers.');
+    }
+
+    if (!Array.isArray(pageReferences) || pageReferences.length === 0) {
+      return [...validPageNumbers];
+    }
+
+    const invalidRefs = pageReferences.filter((p) => !Number.isInteger(p) || !validSet.has(p));
+    if (invalidRefs.length > 0 && options.rejectOutOfBounds !== false) {
+      throw new Error(
+        `AI output contains unsupported or fabricated page reference(s) [${invalidRefs.join(', ')}] outside the supplied source pages [${validPageNumbers.join(', ')}].`
+      );
+    }
+
+    const verifiedRefs = Array.from(new Set(pageReferences.filter((p) => validSet.has(p)))).sort(
+      (a, b) => a - b
+    );
+
+    if (verifiedRefs.length === 0) {
+      throw new Error(
+        `AI output failed source grounding: none of the cited pages [${pageReferences.join(', ')}] exist in the supplied source pages [${validPageNumbers.join(', ')}].`
+      );
+    }
+
+    return verifiedRefs;
+  }
+
+  /**
+   * Safe JSON parse with markdown fence and control character cleaning.
+   * Rejects malformed JSON or non-object payloads with a clear validation error.
+   */
+  public static parseJsonSafely(raw: string): Record<string, unknown> {
+    if (typeof raw !== 'string' || !raw.trim()) {
+      throw new Error('Malformed AI JSON response: response body was empty.');
+    }
+
     let clean = raw.trim();
     if (clean.startsWith('```json')) {
-      clean = clean.replace(/^```json\s*/, '').replace(/\s*```$/, '');
+      clean = clean.replace(/^```json\s*/i, '').replace(/\s*```$/, '');
     } else if (clean.startsWith('```')) {
       clean = clean.replace(/^```\s*/, '').replace(/\s*```$/, '');
     }
-    return JSON.parse(clean);
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(clean);
+    } catch (err: any) {
+      throw new Error(`Malformed AI JSON response: ${err?.message || 'Invalid JSON syntax'}`);
+    }
+
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Malformed AI JSON response: root payload must be a JSON object.');
+    }
+
+    return parsed as Record<string, unknown>;
+  }
+
+  /**
+   * Detect excessive sentence/line repetition in generated text
+   */
+  private static hasExcessiveRepetition(text: string): boolean {
+    const sentences = text
+      .split(/(?<=[.!?])\s+|\n+/)
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length >= 25);
+
+    if (sentences.length < 4) {
+      return false;
+    }
+
+    const uniqueSentences = new Set(sentences);
+    return uniqueSentences.size / sentences.length < 0.5;
+  }
+
+  /**
+   * Strictly validate and sanitize AI Note output against schema, educational quality, and source page grounding
+   */
+  public static validateAndSanitizeNoteOutput(
+    rawPayload: unknown,
+    validPageNumbers: number[]
+  ): AINoteOutput {
+    const parsed = AINoteOutputSchema.parse(rawPayload);
+
+    const contentWords = parsed.content
+      .replace(/[#*`>-]/g, ' ')
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+
+    if (contentWords.length < 8) {
+      throw new Error('Invalid note structure: generated note content lacks meaningful educational text.');
+    }
+
+    if (this.hasExcessiveRepetition(parsed.content)) {
+      throw new Error('Invalid note structure: generated note content contains excessive repetition.');
+    }
+
+    // Deduplicate keyPoints case-insensitively while preserving order
+    const seenPoints = new Set<string>();
+    const deduplicatedKeyPoints: string[] = [];
+    for (const kp of parsed.keyPoints) {
+      const cleaned = kp.trim();
+      const norm = cleaned.toLowerCase();
+      if (cleaned.length >= 3 && !seenPoints.has(norm)) {
+        seenPoints.add(norm);
+        deduplicatedKeyPoints.push(cleaned);
+      }
+    }
+
+    // Deduplicate definitions by term
+    const seenTerms = new Set<string>();
+    const deduplicatedDefinitions: Array<{ term: string; explanation: string }> = [];
+    for (const def of parsed.definitions) {
+      const term = def.term.trim();
+      const explanation = def.explanation.trim();
+      const normTerm = term.toLowerCase();
+      if (term.length >= 2 && explanation.length >= 5 && !seenTerms.has(normTerm)) {
+        seenTerms.add(normTerm);
+        deduplicatedDefinitions.push({ term, explanation });
+      }
+    }
+
+    // Deduplicate formulas by name
+    const seenFormulas = new Set<string>();
+    const deduplicatedFormulas: Array<{ name: string; formula: string; context?: string }> = [];
+    for (const f of parsed.formulas) {
+      const name = f.name.trim();
+      const formula = f.formula.trim();
+      const normName = name.toLowerCase();
+      if (name.length >= 2 && formula.length >= 1 && !seenFormulas.has(normName)) {
+        seenFormulas.add(normName);
+        deduplicatedFormulas.push({
+          name,
+          formula,
+          ...(f.context?.trim() ? { context: f.context.trim() } : {}),
+        });
+      }
+    }
+
+    if (
+      deduplicatedKeyPoints.length === 0 &&
+      deduplicatedDefinitions.length === 0 &&
+      deduplicatedFormulas.length === 0 &&
+      contentWords.length < 15
+    ) {
+      throw new Error(
+        'Invalid note structure: note must contain structured key points, definitions, formulas, or substantive markdown study notes.'
+      );
+    }
+
+    const verifiedPageRefs = this.validateAndNormalizePageReferences(
+      parsed.pageReferences,
+      validPageNumbers,
+      { rejectOutOfBounds: true }
+    );
+
+    return {
+      title: parsed.title.trim(),
+      content: parsed.content.trim(),
+      keyPoints: deduplicatedKeyPoints,
+      definitions: deduplicatedDefinitions,
+      formulas: deduplicatedFormulas,
+      pageReferences: verifiedPageRefs,
+    };
+  }
+
+  /**
+   * Strictly validate and sanitize AI Summary output against schema, repetition rules, and source page grounding
+   */
+  public static validateAndSanitizeSummaryOutput(
+    rawPayload: unknown,
+    validPageNumbers: number[]
+  ): AISummaryOutput {
+    const parsed = AISummaryOutputSchema.parse(rawPayload);
+
+    const contentWords = parsed.content
+      .trim()
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+
+    if (contentWords.length < 8) {
+      throw new Error('Invalid summary structure: summary content is too brief to be educational.');
+    }
+
+    if (this.hasExcessiveRepetition(parsed.content)) {
+      throw new Error('Invalid summary structure: summary content contains excessive repetition.');
+    }
+
+    // Deduplicate keyTakeaways
+    const seenTakeaways = new Set<string>();
+    const deduplicatedTakeaways: string[] = [];
+    for (const kt of parsed.keyTakeaways) {
+      const cleaned = kt.trim();
+      const norm = cleaned.toLowerCase();
+      if (cleaned.length >= 5 && !seenTakeaways.has(norm)) {
+        seenTakeaways.add(norm);
+        deduplicatedTakeaways.push(cleaned);
+      }
+    }
+
+    if (deduplicatedTakeaways.length === 0) {
+      throw new Error('Invalid summary structure: summary must include at least one valid key takeaway.');
+    }
+
+    const verifiedPageRefs = this.validateAndNormalizePageReferences(
+      parsed.pageReferences,
+      validPageNumbers,
+      { rejectOutOfBounds: true }
+    );
+
+    return {
+      title: parsed.title.trim(),
+      content: parsed.content.trim(),
+      keyTakeaways: deduplicatedTakeaways,
+      pageReferences: verifiedPageRefs,
+    };
   }
 
   /**
@@ -204,8 +472,12 @@ export class AIProviderService {
       throw err;
     }
 
+    const { validPageNumbers } = this.validateSourcePagesSufficiency(params.pages, 'notes');
+
     if (isMock) {
-      return this.generateMockNotes(params);
+      const mockResult = this.generateMockNotes(params);
+      const validatedMock = this.validateAndSanitizeNoteOutput(mockResult.output, validPageNumbers);
+      return { output: validatedMock, usage: mockResult.usage };
     }
 
     const sourceTextWithPages = params.pages
@@ -215,26 +487,42 @@ export class AIProviderService {
 
     const exam = (params.targetExam || 'Competitive Exams').toUpperCase();
 
-    const systemPrompt = `You are a high-level educational content developer creating revision notes for Indian competitive exam aspirants (${exam}).
+    const modeInstructions: Record<string, string> = {
+      short:
+        'Mode: SHORT REVISION NOTES. Provide concise high-yield bullet points, essential definitions, and key facts for rapid pre-exam revision.',
+      detailed:
+        'Mode: DETAILED COMPREHENSIVE NOTES. Provide thorough hierarchical explanations, definitions, formulas, and analytical context for every topic in the text.',
+      chapter_wise:
+        'Mode: CHAPTER-WISE / SECTION-WISE NOTES. Organize notes sequentially by page/section progression ([PAGE N]), preserving structural flow, section headings, and page-level citations.',
+      key_points:
+        'Mode: HIGH-YIELD KEY POINTS. Focus on exam-critical takeaways, statutory provisions, dates, and factual pointers.',
+      definitions:
+        'Mode: DEFINITIONS & TERMINOLOGY. Focus on extracting exact terms, concepts, and formal definitions from the text.',
+    };
+
+    const systemPrompt = `You are a high-level educational content developer creating English-only revision notes for Indian competitive exam aspirants (${exam}).
 Generate structured study notes strictly grounded in the provided document pages.
 Source Document: "${params.documentTitle}"
 Requested Note Format: ${params.noteType}
+${modeInstructions[params.noteType] || modeInstructions.detailed}
 ${params.customFocus ? `Special Focus: ${params.customFocus}` : ''}
+Available Valid Page Numbers: [${validPageNumbers.join(', ')}]
 
-Strict Grounding Rules:
-1. ONLY use information explicitly stated in the source text. Do NOT invent outside facts.
-2. If certain facts are missing from the text, state that the source does not provide them.
-3. Include page references for every concept using the page numbers indicated in [PAGE N] headers.
-4. Output markdown format with clear hierarchical headings (##, ###) and bullet points.
-5. Extract definitions and formulas into the structured JSON arrays if present in the text.
-6. Return valid JSON adhering to the following schema:
+Strict Grounding & Quality Rules:
+1. Language: Output strictly in English only.
+2. Source Grounding: ONLY use information explicitly stated in the source text. Do NOT invent outside facts or unsupported claims.
+3. Missing Information: If certain facts are missing from the text, state that the source does not provide them.
+4. Citations: Include page references for every concept using ONLY the page numbers present in [${validPageNumbers.join(', ')}]. Never invent page numbers.
+5. Structure: Output clean markdown format with hierarchical headings (##, ###) and non-repetitive bullet points.
+6. Extract definitions and formulas into the structured JSON arrays when present in the text.
+7. Return valid JSON adhering to the following schema:
 {
   "title": "Clear concise title",
-  "content": "Full formatted markdown notes with headings and bullet points",
+  "content": "Full formatted markdown notes with headings and bullet points (at least 40 chars)",
   "keyPoints": ["Bullet 1 with citation", "Bullet 2 with citation"],
   "definitions": [{"term": "term", "explanation": "definition"}],
   "formulas": [{"name": "formula name", "formula": "formula string", "context": "usage"}],
-  "pageReferences": [1, 2]
+  "pageReferences": [${validPageNumbers.join(', ')}]
 }`;
 
     if (env.AI_PROVIDER === 'gemini') {
@@ -243,9 +531,9 @@ Strict Grounding Rules:
         { maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS, temperature: 0.2 }
       );
 
-      const raw = response.text || '{}';
+      const raw = response.text || '';
       const parsed = this.parseJsonSafely(raw);
-      const validated = AINoteOutputSchema.parse(parsed);
+      const validated = this.validateAndSanitizeNoteOutput(parsed, validPageNumbers);
 
       const inputTokens =
         response.usageMetadata?.promptTokenCount || Math.round(sourceTextWithPages.length / 4);
@@ -273,9 +561,9 @@ Strict Grounding Rules:
         max_tokens: env.AI_MAX_OUTPUT_TOKENS,
       });
 
-      const raw = response.choices[0]?.message?.content || '{}';
-      const parsed = JSON.parse(raw);
-      const validated = AINoteOutputSchema.parse(parsed);
+      const raw = response.choices[0]?.message?.content || '';
+      const parsed = this.parseJsonSafely(raw);
+      const validated = this.validateAndSanitizeNoteOutput(parsed, validPageNumbers);
 
       const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
       const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
@@ -310,8 +598,15 @@ Strict Grounding Rules:
       throw err;
     }
 
+    const { validPageNumbers } = this.validateSourcePagesSufficiency(params.pages, 'summary');
+
     if (isMock) {
-      return this.generateMockSummary(params);
+      const mockResult = this.generateMockSummary(params);
+      const validatedMock = this.validateAndSanitizeSummaryOutput(
+        mockResult.output,
+        validPageNumbers
+      );
+      return { output: validatedMock, usage: mockResult.usage };
     }
 
     const sourceTextWithPages = params.pages
@@ -322,20 +617,22 @@ Strict Grounding Rules:
     const exam = (params.targetExam || 'Competitive Exams').toUpperCase();
 
     const systemPrompt = `You are a professional educational summarizer for Indian competitive examinations (${exam}).
-Produce a grounded summary for the source text.
+Produce an English-only grounded summary for the source text.
 Source Document: "${params.documentTitle}"
 Summary Format: ${params.summaryType}
+Available Valid Page Numbers: [${validPageNumbers.join(', ')}]
 
 Rules:
-1. Ground every statement exclusively on the uploaded text.
-2. List page numbers where concepts originate.
-3. Avoid editorializing or adding unsubstantiated claims.
-4. Output JSON adhering to this schema:
+1. Language: Output strictly in English only.
+2. Ground every statement exclusively on the uploaded text.
+3. List page numbers where concepts originate, using ONLY page numbers from [${validPageNumbers.join(', ')}]. Never invent page numbers.
+4. Avoid repetition, editorializing, or adding unsubstantiated claims.
+5. Output JSON adhering to this schema:
 {
   "title": "Title of summary",
-  "content": "Paragraphs or bullet points summarizing the text",
+  "content": "Paragraphs or bullet points summarizing the text (at least 40 chars)",
   "keyTakeaways": ["Key point 1", "Key point 2"],
-  "pageReferences": [1, 2]
+  "pageReferences": [${validPageNumbers.join(', ')}]
 }`;
 
     if (env.AI_PROVIDER === 'gemini') {
@@ -344,9 +641,9 @@ Rules:
         { maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS, temperature: 0.2 }
       );
 
-      const raw = response.text || '{}';
+      const raw = response.text || '';
       const parsed = this.parseJsonSafely(raw);
-      const validated = AISummaryOutputSchema.parse(parsed);
+      const validated = this.validateAndSanitizeSummaryOutput(parsed, validPageNumbers);
 
       const inputTokens =
         response.usageMetadata?.promptTokenCount || Math.round(sourceTextWithPages.length / 4);
@@ -374,9 +671,9 @@ Rules:
         max_tokens: env.AI_MAX_OUTPUT_TOKENS,
       });
 
-      const raw = response.choices[0]?.message?.content || '{}';
-      const parsed = JSON.parse(raw);
-      const validated = AISummaryOutputSchema.parse(parsed);
+      const raw = response.choices[0]?.message?.content || '';
+      const parsed = this.parseJsonSafely(raw);
+      const validated = this.validateAndSanitizeSummaryOutput(parsed, validPageNumbers);
 
       const inputTokens = response.usage?.prompt_tokens || Math.round(sourceTextWithPages.length / 4);
       const outputTokens = response.usage?.completion_tokens || Math.round(raw.length / 4);
@@ -403,6 +700,15 @@ Rules:
   }): Promise<{ output: AIQuizOutput; usage: GenerationUsageResult }> {
     const isMock = env.AI_MOCK_MODE;
 
+    if (![5, 10, 15, 20].includes(params.numQuestions)) {
+      const err: any = new Error(
+        `Invalid question count (${params.numQuestions}). Supported question counts are 5, 10, 15, or 20.`
+      );
+      err.statusCode = 400;
+      err.isPermanent = true;
+      throw err;
+    }
+
     if (!isMock && !this.isConfigured()) {
       const providerName = env.AI_PROVIDER === 'gemini' ? 'Gemini' : 'OpenAI';
       const keyName = env.AI_PROVIDER === 'gemini' ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY';
@@ -413,11 +719,18 @@ Rules:
       throw err;
     }
 
+    const { validPageNumbers } = this.validateSourcePagesSufficiency(params.pages, 'quiz');
+
     if (isMock) {
-      return this.generateMockQuiz(params);
+      const mockResult = this.generateMockQuiz(params);
+      const validatedMock = this.validateAndSanitizeQuizQuestions(
+        mockResult.output,
+        validPageNumbers,
+        params.numQuestions
+      );
+      return { output: validatedMock, usage: mockResult.usage };
     }
 
-    const availablePageNumbers = params.pages.map((p) => p.pageNumber);
     const sourceTextWithPages = params.pages
       .map((p) => `[PAGE ${p.pageNumber}]\n${p.text}`)
       .join('\n\n')
@@ -426,20 +739,22 @@ Rules:
     const exam = (params.targetExam || 'Competitive Exams').toUpperCase();
 
     const systemPrompt = `You are an expert assessment developer and question setter for Indian competitive examinations (${exam}).
-Generate exactly ${params.numQuestions} Multiple Choice Questions (MCQs) strictly grounded in the provided document text chunks.
+Generate exactly ${params.numQuestions} English-only Multiple Choice Questions (MCQs) strictly grounded in the provided document text chunks.
 Source Document: "${params.documentTitle}"
 Target Difficulty: ${params.difficulty}
 ${params.customFocus ? `Focus Topic: ${params.customFocus}` : ''}
+Available Valid Page Numbers: [${validPageNumbers.join(', ')}]
 
 Strict Grounding & Formatting Rules:
-1. ONLY formulate questions whose facts are explicitly stated in the source text under the [PAGE N] headers. Do NOT invent outside facts.
-2. Every question must have EXACTLY 4 distinct plausible options (index 0, 1, 2, 3).
-3. Do NOT create True/False or Yes/No questions.
-4. Exactly ONE option must be unequivocally correct based strictly on the text.
-5. "correctOptionIndex" must be the integer index (0, 1, 2, or 3) of the correct answer.
-6. Provide a thorough "explanation" explaining why the correct option is right and citing the source text.
-7. "sourcePageNumber" must be the integer page number from the [PAGE N] header where the fact is found. Do NOT invent page numbers.
-8. Output valid JSON adhering to this schema:
+1. Language: Output strictly in English only.
+2. Source Grounding: ONLY formulate questions whose facts are explicitly stated in the source text under the [PAGE N] headers. Do NOT invent outside facts.
+3. Options: Every question must have EXACTLY 4 distinct, non-empty, plausible options (index 0, 1, 2, 3).
+4. Question Types: Do NOT create True/False, Yes/No, "All of the above", "None of the above", or "Both A and B" options.
+5. Single Correct Answer: Exactly ONE option must be unequivocally correct based strictly on the text.
+6. "correctOptionIndex" must be the integer index (0, 1, 2, or 3) of the correct answer.
+7. Explanation Consistency: Provide a thorough "explanation" that supports the selected correct option and cites the source text.
+8. Citation Validity: "sourcePageNumber" must be an integer page number from [${validPageNumbers.join(', ')}] where the fact is found. Do NOT invent page numbers.
+9. Output valid JSON adhering to this schema:
 {
   "title": "Descriptive Quiz Title",
   "questions": [
@@ -448,7 +763,7 @@ Strict Grounding & Formatting Rules:
       "options": ["Option A", "Option B", "Option C", "Option D"],
       "correctOptionIndex": 0,
       "explanation": "Explanation citing text on page N...",
-      "sourcePageNumber": 1,
+      "sourcePageNumber": ${validPageNumbers[0]},
       "difficulty": "medium"
     }
   ]
@@ -460,13 +775,12 @@ Strict Grounding & Formatting Rules:
         { maxOutputTokens: env.AI_MAX_OUTPUT_TOKENS, temperature: 0.2 }
       );
 
-      const raw = response.text || '{}';
+      const raw = response.text || '';
       const parsed = this.parseJsonSafely(raw);
-      const validated = AIQuizOutputSchema.parse(parsed);
 
       const postProcessed = this.validateAndSanitizeQuizQuestions(
-        validated,
-        availablePageNumbers,
+        parsed as AIQuizOutput,
+        validPageNumbers,
         params.numQuestions
       );
 
@@ -496,13 +810,12 @@ Strict Grounding & Formatting Rules:
         max_tokens: env.AI_MAX_OUTPUT_TOKENS,
       });
 
-      const raw = response.choices[0]?.message?.content || '{}';
+      const raw = response.choices[0]?.message?.content || '';
       const parsed = this.parseJsonSafely(raw);
-      const validated = AIQuizOutputSchema.parse(parsed);
 
       const postProcessed = this.validateAndSanitizeQuizQuestions(
-        validated,
-        availablePageNumbers,
+        parsed as AIQuizOutput,
+        validPageNumbers,
         params.numQuestions
       );
 
@@ -519,56 +832,209 @@ Strict Grounding & Formatting Rules:
   }
 
   /**
-   * Validate, deduplicate and sanitize generated quiz questions
+   * Check whether a quiz question's explanation contradicts the selected correctOptionIndex.
+   * Returns an error description if inconsistent, or null if consistent.
+   */
+  public static checkExplanationOptionConsistency(
+    options: string[],
+    correctOptionIndex: number,
+    explanation: string
+  ): string | null {
+    const expTrimmed = explanation.trim();
+    const expLower = expTrimmed.toLowerCase();
+
+    // 1. Check if explanation explicitly names an option letter (Option A/B/C/D) that contradicts correctOptionIndex
+    const letters = ['a', 'b', 'c', 'd'];
+    const expectedLetter = letters[correctOptionIndex];
+    const explicitLetterMatch = expLower.match(
+      /\b(?:correct\s+(?:answer|option|choice)\s+is\s+(?:option\s+)?|option\s+([a-d])\s+is\s+correct|answer\s*:\s*(?:option\s+)?([a-d])\b)([a-d])?\b/i
+    );
+
+    if (explicitLetterMatch) {
+      const matchedLetter = (
+        explicitLetterMatch[1] ||
+        explicitLetterMatch[2] ||
+        explicitLetterMatch[3] ||
+        ''
+      ).toLowerCase();
+      if (matchedLetter && matchedLetter !== expectedLetter) {
+        return `Explanation explicitly states Option ${matchedLetter.toUpperCase()} is correct, which contradicts correctOptionIndex=${correctOptionIndex} (Option ${expectedLetter.toUpperCase()}).`;
+      }
+    }
+
+    // 2. Check if explanation explicitly states "<distractor option text> is the correct answer"
+    // while not mentioning the actual correct option text
+    const correctOptionText = options[correctOptionIndex].trim().toLowerCase();
+    for (let idx = 0; idx < options.length; idx++) {
+      if (idx === correctOptionIndex) continue;
+      const distractorText = options[idx].trim().toLowerCase();
+      if (distractorText.length >= 6) {
+        const escapedDistractor = distractorText.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const distractorClaimRegex = new RegExp(
+          `(?:correct\\s+(?:answer|option)\\s+is\\s+["']?${escapedDistractor}|["']?${escapedDistractor}["']?\\s+is\\s+the\\s+correct\\s+(?:answer|option))`,
+          'i'
+        );
+        if (distractorClaimRegex.test(expLower) && !expLower.includes(correctOptionText)) {
+          return `Explanation claims distractor option index ${idx} ("${options[idx]}") is the correct answer instead of correctOptionIndex=${correctOptionIndex} ("${options[correctOptionIndex]}").`;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Validate, deduplicate and sanitize generated quiz questions with strict structural,
+   * option-distinctness, explanation-consistency, and source-page grounding checks.
    */
   public static validateAndSanitizeQuizQuestions(
-    rawQuiz: AIQuizOutput,
+    rawQuiz: unknown,
     validPageNumbers: number[],
     requestedCount: number
   ): AIQuizOutput {
+    if (![5, 10, 15, 20].includes(requestedCount)) {
+      throw new Error(
+        `Invalid requested question count (${requestedCount}). Must be 5, 10, 15, or 20.`
+      );
+    }
+
+    if (!rawQuiz || typeof rawQuiz !== 'object') {
+      throw new Error('Invalid quiz payload: expected a structured JSON object.');
+    }
+
+    const quizObj = rawQuiz as Record<string, any>;
+    if (typeof quizObj.title !== 'string' || quizObj.title.trim().length < 3) {
+      throw new Error('Invalid quiz payload: missing or invalid quiz title.');
+    }
+
+    if (!Array.isArray(quizObj.questions) || quizObj.questions.length === 0) {
+      throw new Error('Invalid quiz payload: questions array is missing or empty.');
+    }
+
     const validPagesSet = new Set(validPageNumbers);
-    const fallbackPage = validPageNumbers.length > 0 ? validPageNumbers[0] : 1;
+    if (validPagesSet.size === 0) {
+      throw new Error('Cannot validate quiz questions without valid source page numbers.');
+    }
+
     const seenQuestions = new Set<string>();
     const sanitizedQuestions: AIQuizQuestion[] = [];
+    const rejectionReasons: string[] = [];
 
-    for (const q of rawQuiz.questions) {
-      const normText = q.questionText.trim().toLowerCase();
-      if (!normText || seenQuestions.has(normText)) {
+    const ambiguousOptionPattern =
+      /^(?:all\s+of\s+the\s+above|none\s+of\s+the\s+above|both\s+a\s+and\s+b|both\s+\(a\)\s+and\s+\(b\)|a\s+and\s+b\s+both)$/i;
+
+    for (let i = 0; i < quizObj.questions.length; i++) {
+      const q = quizObj.questions[i];
+      if (!q || typeof q !== 'object') {
+        rejectionReasons.push(`Question ${i + 1}: not a valid object.`);
         continue;
       }
 
-      // Check options: must have exactly 4 items
+      const rawStem = typeof q.questionText === 'string' ? q.questionText.trim() : '';
+      if (rawStem.length < 10) {
+        rejectionReasons.push(`Question ${i + 1}: questionText is missing or shorter than 10 characters.`);
+        continue;
+      }
+
+      const normStem = rawStem.toLowerCase().replace(/\s+/g, ' ');
+      if (seenQuestions.has(normStem)) {
+        rejectionReasons.push(`Question ${i + 1}: duplicate question stem detected ("${rawStem.slice(0, 50)}...").`);
+        continue;
+      }
+
+      // Check options: must have exactly 4 non-empty distinct strings
       if (!Array.isArray(q.options) || q.options.length !== 4) {
+        rejectionReasons.push(
+          `Question ${i + 1}: must have exactly 4 options (received ${Array.isArray(q.options) ? q.options.length : 'non-array'}).`
+        );
         continue;
       }
-      const uniqueOptions = new Set(q.options.map((o) => o.trim().toLowerCase()));
-      if (uniqueOptions.size < 3) {
-        continue; // reject duplicate options
+
+      const trimmedOptions: string[] = [];
+      let hasInvalidOption = false;
+      for (const opt of q.options) {
+        if (typeof opt !== 'string' || opt.trim().length === 0) {
+          hasInvalidOption = true;
+          rejectionReasons.push(`Question ${i + 1}: contains an empty or non-string option.`);
+          break;
+        }
+        const cleanOpt = opt.trim();
+        if (ambiguousOptionPattern.test(cleanOpt)) {
+          hasInvalidOption = true;
+          rejectionReasons.push(`Question ${i + 1}: contains ambiguous meta-option ("${cleanOpt}").`);
+          break;
+        }
+        trimmedOptions.push(cleanOpt);
+      }
+      if (hasInvalidOption) {
+        continue;
+      }
+
+      const uniqueOptions = new Set(trimmedOptions.map((o) => o.toLowerCase().replace(/\s+/g, ' ')));
+      if (uniqueOptions.size !== 4) {
+        rejectionReasons.push(`Question ${i + 1}: all 4 options must be distinct (found duplicate options).`);
+        continue;
+      }
+
+      // Reject True/False disguised as 4 options
+      const tfOptions = trimmedOptions.filter((o) => /^(?:true|false|yes|no)$/i.test(o));
+      if (tfOptions.length >= 2) {
+        rejectionReasons.push(`Question ${i + 1}: True/False or Yes/No options are not permitted.`);
+        continue;
       }
 
       // Check correctOptionIndex
       if (
         typeof q.correctOptionIndex !== 'number' ||
+        !Number.isInteger(q.correctOptionIndex) ||
         q.correctOptionIndex < 0 ||
-        q.correctOptionIndex > 3 ||
-        !Number.isInteger(q.correctOptionIndex)
+        q.correctOptionIndex > 3
       ) {
+        rejectionReasons.push(
+          `Question ${i + 1}: correctOptionIndex must be an integer between 0 and 3 (received ${String(q.correctOptionIndex)}).`
+        );
         continue;
       }
 
-      let pageNum = q.sourcePageNumber;
-      if (!validPagesSet.has(pageNum)) {
-        pageNum = fallbackPage;
+      // Check explanation presence and consistency with correctOptionIndex
+      const rawExplanation = typeof q.explanation === 'string' ? q.explanation.trim() : '';
+      if (rawExplanation.length < 10) {
+        rejectionReasons.push(`Question ${i + 1}: explanation is missing or too short (min 10 chars).`);
+        continue;
       }
 
-      seenQuestions.add(normText);
+      const consistencyError = this.checkExplanationOptionConsistency(
+        trimmedOptions,
+        q.correctOptionIndex,
+        rawExplanation
+      );
+      if (consistencyError) {
+        rejectionReasons.push(`Question ${i + 1}: ${consistencyError}`);
+        continue;
+      }
+
+      // Check sourcePageNumber strictly against validPageNumbers
+      const pageNum = q.sourcePageNumber;
+      if (typeof pageNum !== 'number' || !Number.isInteger(pageNum) || !validPagesSet.has(pageNum)) {
+        rejectionReasons.push(
+          `Question ${i + 1}: unsupported or fabricated sourcePageNumber (${String(pageNum)}); valid pages are [${validPageNumbers.join(', ')}].`
+        );
+        continue;
+      }
+
+      const difficultyVal =
+        q.difficulty === 'easy' || q.difficulty === 'medium' || q.difficulty === 'hard'
+          ? q.difficulty
+          : 'medium';
+
+      seenQuestions.add(normStem);
       sanitizedQuestions.push({
-        questionText: q.questionText.trim(),
-        options: q.options.map((o) => o.trim()),
+        questionText: rawStem,
+        options: trimmedOptions,
         correctOptionIndex: q.correctOptionIndex,
-        explanation: q.explanation.trim() || `Based on document context on Page ${pageNum}.`,
+        explanation: rawExplanation,
         sourcePageNumber: pageNum,
-        difficulty: q.difficulty || 'medium',
+        difficulty: difficultyVal,
       });
 
       if (sanitizedQuestions.length >= requestedCount) {
@@ -576,12 +1042,16 @@ Strict Grounding & Formatting Rules:
       }
     }
 
-    if (sanitizedQuestions.length === 0) {
-      throw new Error('AI output did not contain valid MCQ questions adhering to quiz criteria.');
+    if (sanitizedQuestions.length < requestedCount) {
+      const details =
+        rejectionReasons.length > 0 ? ` Details: ${rejectionReasons.slice(0, 3).join(' | ')}` : '';
+      throw new Error(
+        `AI quiz validation failed: required ${requestedCount} valid questions, but only ${sanitizedQuestions.length} passed quality checks.${details}`
+      );
     }
 
     return {
-      title: rawQuiz.title?.trim() || 'AI Practice Quiz',
+      title: quizObj.title.trim(),
       questions: sanitizedQuestions,
     };
   }

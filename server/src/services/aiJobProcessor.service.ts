@@ -57,6 +57,8 @@ export class AIJobProcessorService {
       'Gemini API key is not configured',
       'Associated study document no longer exists',
       'No selectable text found in the selected page range',
+      'Insufficient source content to generate accurate',
+      'Invalid question count',
       'Unsupported AI job type',
       'API_KEY_INVALID',
       'PERMISSION_DENIED',
@@ -604,7 +606,18 @@ export class AIJobProcessorService {
           text: p.cleanedText || p.rawText,
         }));
       } else if (document.extractedText) {
-        pages = [{ pageNumber: 1, text: document.extractedText }];
+        if (pageRange && !pageRange.allPages && pageRange.startPage && pageRange.endPage) {
+          const validStart = Math.max(1, pageRange.startPage);
+          const validEnd = Math.min(document.pageCount || 1, pageRange.endPage);
+          pages = [{ pageNumber: validStart, text: document.extractedText }];
+          if (validEnd > validStart) {
+            for (let pNum = validStart + 1; pNum <= validEnd; pNum++) {
+              pages.push({ pageNumber: pNum, text: document.extractedText });
+            }
+          }
+        } else {
+          pages = [{ pageNumber: 1, text: document.extractedText }];
+        }
       }
 
       if (pages.length === 0 || pages.every((p) => !p.text || p.text.trim().length === 0)) {
@@ -612,6 +625,9 @@ export class AIJobProcessorService {
         emptyErr.isPermanent = true;
         throw emptyErr;
       }
+
+      // Validate minimum source text sufficiency before calling LLM provider
+      AIProviderService.validateSourcePagesSufficiency(pages, job.jobType);
 
       // Verify ownership before invoking external LLM provider
       const stillOwnedBeforeLLM = await this.updateJobProgressWithOwnership(

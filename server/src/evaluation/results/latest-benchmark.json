@@ -1,0 +1,555 @@
+{
+  "benchmarkVersion": "1.0.0-task-1f",
+  "generatedAt": "2026-11-15T08:13:37.969Z",
+  "executionMode": "deterministic_offline_mock",
+  "aiProvider": "gemini",
+  "aiModel": "gemini-3.5-flash-lite",
+  "sampleSize": {
+    "documentsEvaluated": 4,
+    "totalPagesEvaluated": 11,
+    "notesGenerated": 4,
+    "summariesGenerated": 4,
+    "quizzesGenerated": 4,
+    "totalQuizQuestionsEvaluated": 20,
+    "negativeAdversarialProbes": 4
+  },
+  "datasetManifest": [
+    {
+      "documentId": "eval-doc-polity-fr-01",
+      "title": "Constitutional_Fundamental_Rights_Part_III.pdf",
+      "subject": "Indian Polity",
+      "complexity": "simple",
+      "pageCount": 2,
+      "wordCount": 322,
+      "contentHash": "19d2e6c9b192fd57",
+      "verificationStatus": "verified_author_curated",
+      "pdfValidationPassed": true
+    },
+    {
+      "documentId": "eval-doc-physics-mech-02",
+      "title": "Classical_Mechanics_Laws_and_Energy.pdf",
+      "subject": "General Science (Physics)",
+      "complexity": "difficult",
+      "pageCount": 3,
+      "wordCount": 492,
+      "contentHash": "e618c6e3f93d880c",
+      "verificationStatus": "verified_author_curated",
+      "pdfValidationPassed": true
+    },
+    {
+      "documentId": "eval-doc-history-freedom-03",
+      "title": "Modern_Indian_National_Movement_1885_1947.pdf",
+      "subject": "Modern Indian History",
+      "complexity": "moderate",
+      "pageCount": 4,
+      "wordCount": 467,
+      "contentHash": "e4acaaf60d509b55",
+      "verificationStatus": "verified_author_curated",
+      "pdfValidationPassed": true
+    },
+    {
+      "documentId": "eval-doc-economy-rbi-04",
+      "title": "RBI_Monetary_Policy_and_Inflation_Control.pdf",
+      "subject": "Indian Economy",
+      "complexity": "moderate",
+      "pageCount": 2,
+      "wordCount": 368,
+      "contentHash": "4c51f462f477695d",
+      "verificationStatus": "verified_author_curated",
+      "pdfValidationPassed": true
+    }
+  ],
+  "featureAggregates": {
+    "notes": {
+      "avgOverallScore": 96,
+      "avgSourceGroundingScore": 100,
+      "avgKeyConceptCoverageScore": 100,
+      "avgDefinitionAccuracyScore": 100,
+      "avgFormulaCoverageScore": 100,
+      "avgCitationAccuracyScore": 100,
+      "avgDuplicateFreeScore": 58.75,
+      "avgUnsupportedClaimRate": 0,
+      "avgContentCompletenessScore": 100,
+      "avgReadabilityScore": 100
+    },
+    "summary": {
+      "avgOverallScore": 99.5,
+      "avgImportantFactPreservationScore": 100,
+      "avgKeyConceptCoverageScore": 100,
+      "avgCitationAccuracyScore": 100,
+      "avgNonRepetitionScore": 97,
+      "avgConcisenessScore": 92.5,
+      "avgReadabilityScore": 100,
+      "avgUnsupportedClaimRate": 0
+    },
+    "quiz": {
+      "avgOverallScore": 98.25,
+      "avgReferenceAnswerAccuracyScore": 95,
+      "avgExplanationConsistencyScore": 100,
+      "avgSourceGroundingScore": 100,
+      "avgCitationAccuracyScore": 95,
+      "avgDistractorQualityScore": 100,
+      "avgQuestionClarityScore": 100,
+      "avgTopicCoverageScore": 100,
+      "avgDuplicateQuestionRate": 0,
+      "avgQuestionCountComplianceScore": 100
+    }
+  },
+  "perDocumentResults": [
+    {
+      "documentId": "eval-doc-polity-fr-01",
+      "title": "Constitutional_Fundamental_Rights_Part_III.pdf",
+      "subject": "Indian Polity",
+      "notesScorecard": {
+        "documentId": "eval-doc-polity-fr-01",
+        "sourceGroundingScore": 100,
+        "keyConceptCoverageScore": 100,
+        "definitionAccuracyScore": 100,
+        "formulaCoverageScore": 100,
+        "duplicateFreeScore": 100,
+        "unsupportedClaimRate": 0,
+        "citationAccuracyScore": 100,
+        "contentCompletenessScore": 100,
+        "readabilityScore": 100,
+        "overallScore": 100,
+        "details": {
+          "coveredConcepts": [
+            "Part III Articles 12 to 35 (Magna Carta of India)",
+            "Judicial Review / Inconsistent laws void (Article 13)",
+            "Right to Equality (Articles 14–18) & Abolition of Untouchability (Article 17)",
+            "Protection of Life and Personal Liberty (Article 21) & Right to Education (Article 21A)",
+            "Constitutional Remedies & Five Writs (Article 32)",
+            "Non-suspension of Articles 20 and 21 during National Emergency"
+          ],
+          "missedConcepts": [],
+          "matchedDefinitions": [
+            "Habeas Corpus",
+            "Judicial Review"
+          ],
+          "unsupportedClaimsDetected": [],
+          "verifiedCitations": [
+            1,
+            2
+          ]
+        }
+      },
+      "summaryScorecard": {
+        "documentId": "eval-doc-polity-fr-01",
+        "importantFactPreservationScore": 100,
+        "keyConceptCoverageScore": 100,
+        "unsupportedClaimRate": 0,
+        "nonRepetitionScore": 100,
+        "citationAccuracyScore": 100,
+        "concisenessScore": 95,
+        "readabilityScore": 100,
+        "overallScore": 100,
+        "details": {
+          "compressionRatio": 0.35,
+          "informationDensityPer100Words": 2.22,
+          "preservedFacts": [
+            "pol-f1",
+            "pol-f2",
+            "pol-f3"
+          ],
+          "missedFacts": [],
+          "unsupportedClaimsDetected": []
+        }
+      },
+      "quizScorecard": {
+        "documentId": "eval-doc-polity-fr-01",
+        "referenceAnswerAccuracyScore": 100,
+        "explanationConsistencyScore": 100,
+        "sourceGroundingScore": 100,
+        "questionClarityScore": 100,
+        "distractorQualityScore": 100,
+        "duplicateQuestionRate": 0,
+        "topicCoverageScore": 100,
+        "citationAccuracyScore": 100,
+        "questionCountComplianceScore": 100,
+        "overallScore": 100,
+        "details": {
+          "requestedCount": 5,
+          "actualCount": 5,
+          "verifiedCorrectQuestions": 5,
+          "pageDistribution": {
+            "1": 3,
+            "2": 2
+          },
+          "flaggedQuestions": []
+        }
+      }
+    },
+    {
+      "documentId": "eval-doc-physics-mech-02",
+      "title": "Classical_Mechanics_Laws_and_Energy.pdf",
+      "subject": "General Science (Physics)",
+      "notesScorecard": {
+        "documentId": "eval-doc-physics-mech-02",
+        "sourceGroundingScore": 100,
+        "keyConceptCoverageScore": 100,
+        "definitionAccuracyScore": 100,
+        "formulaCoverageScore": 100,
+        "duplicateFreeScore": 10,
+        "unsupportedClaimRate": 0,
+        "citationAccuracyScore": 100,
+        "contentCompletenessScore": 100,
+        "readabilityScore": 100,
+        "overallScore": 91,
+        "details": {
+          "coveredConcepts": [
+            "Inertia and Newton First Law of Motion",
+            "Linear Momentum (p = m * v) & Newton Second Law (F = m * a)",
+            "Impulse (J = F * delta_t) & Conservation of Linear Momentum",
+            "Work Done (W = F * d * cos(theta)) & Zero Work at 90 degrees",
+            "Kinetic Energy (KE = 0.5 * m * v^2) & Quadrupling when velocity doubles",
+            "Mechanical Power (P = W / t) & 1 Horsepower = 746 Watts"
+          ],
+          "missedConcepts": [],
+          "matchedDefinitions": [
+            "Linear Momentum",
+            "Kinetic Energy",
+            "Power"
+          ],
+          "unsupportedClaimsDetected": [],
+          "verifiedCitations": [
+            1,
+            2,
+            3
+          ]
+        }
+      },
+      "summaryScorecard": {
+        "documentId": "eval-doc-physics-mech-02",
+        "importantFactPreservationScore": 100,
+        "keyConceptCoverageScore": 100,
+        "unsupportedClaimRate": 0,
+        "nonRepetitionScore": 88,
+        "citationAccuracyScore": 100,
+        "concisenessScore": 85,
+        "readabilityScore": 100,
+        "overallScore": 98,
+        "details": {
+          "compressionRatio": 0.3,
+          "informationDensityPer100Words": 1.45,
+          "preservedFacts": [
+            "phy-f1",
+            "phy-f2",
+            "phy-f3"
+          ],
+          "missedFacts": [],
+          "unsupportedClaimsDetected": []
+        }
+      },
+      "quizScorecard": {
+        "documentId": "eval-doc-physics-mech-02",
+        "referenceAnswerAccuracyScore": 100,
+        "explanationConsistencyScore": 100,
+        "sourceGroundingScore": 100,
+        "questionClarityScore": 100,
+        "distractorQualityScore": 100,
+        "duplicateQuestionRate": 0,
+        "topicCoverageScore": 100,
+        "citationAccuracyScore": 100,
+        "questionCountComplianceScore": 100,
+        "overallScore": 100,
+        "details": {
+          "requestedCount": 5,
+          "actualCount": 5,
+          "verifiedCorrectQuestions": 5,
+          "pageDistribution": {
+            "1": 2,
+            "2": 2,
+            "3": 1
+          },
+          "flaggedQuestions": []
+        }
+      }
+    },
+    {
+      "documentId": "eval-doc-history-freedom-03",
+      "title": "Modern_Indian_National_Movement_1885_1947.pdf",
+      "subject": "Modern Indian History",
+      "notesScorecard": {
+        "documentId": "eval-doc-history-freedom-03",
+        "sourceGroundingScore": 100,
+        "keyConceptCoverageScore": 100,
+        "definitionAccuracyScore": 100,
+        "formulaCoverageScore": 100,
+        "duplicateFreeScore": 70,
+        "unsupportedClaimRate": 0,
+        "citationAccuracyScore": 100,
+        "contentCompletenessScore": 100,
+        "readabilityScore": 100,
+        "overallScore": 97,
+        "details": {
+          "coveredConcepts": [
+            "INC Foundation in 1885 (A.O. Hume, W.C. Bonnerjee, 72 delegates)",
+            "Drain of Wealth Theory by Dadabhai Naoroji (Poverty and Un-British Rule in India)",
+            "1905 Partition of Bengal (Lord Curzon) & Swadeshi Movement / 1907 Surat Split",
+            "Non-Cooperation Movement (1920) & Chauri Chaura suspension (1922)",
+            "1929 Lahore Session (Purna Swaraj) & 1930 Dandi Salt March",
+            "1942 Quit India Movement (Do or Die) & 1947 Cabinet Mission / Indian Independence Act"
+          ],
+          "missedConcepts": [],
+          "matchedDefinitions": [
+            "Drain of Wealth Theory",
+            "Satyagraha"
+          ],
+          "unsupportedClaimsDetected": [],
+          "verifiedCitations": [
+            1,
+            2,
+            3,
+            4
+          ]
+        }
+      },
+      "summaryScorecard": {
+        "documentId": "eval-doc-history-freedom-03",
+        "importantFactPreservationScore": 100,
+        "keyConceptCoverageScore": 100,
+        "unsupportedClaimRate": 0,
+        "nonRepetitionScore": 100,
+        "citationAccuracyScore": 100,
+        "concisenessScore": 95,
+        "readabilityScore": 100,
+        "overallScore": 100,
+        "details": {
+          "compressionRatio": 0.47,
+          "informationDensityPer100Words": 1.77,
+          "preservedFacts": [
+            "his-f1",
+            "his-f2",
+            "his-f3"
+          ],
+          "missedFacts": [],
+          "unsupportedClaimsDetected": []
+        }
+      },
+      "quizScorecard": {
+        "documentId": "eval-doc-history-freedom-03",
+        "referenceAnswerAccuracyScore": 100,
+        "explanationConsistencyScore": 100,
+        "sourceGroundingScore": 100,
+        "questionClarityScore": 100,
+        "distractorQualityScore": 100,
+        "duplicateQuestionRate": 0,
+        "topicCoverageScore": 100,
+        "citationAccuracyScore": 100,
+        "questionCountComplianceScore": 100,
+        "overallScore": 100,
+        "details": {
+          "requestedCount": 5,
+          "actualCount": 5,
+          "verifiedCorrectQuestions": 5,
+          "pageDistribution": {
+            "1": 2,
+            "2": 1,
+            "3": 1,
+            "4": 1
+          },
+          "flaggedQuestions": []
+        }
+      }
+    },
+    {
+      "documentId": "eval-doc-economy-rbi-04",
+      "title": "RBI_Monetary_Policy_and_Inflation_Control.pdf",
+      "subject": "Indian Economy",
+      "notesScorecard": {
+        "documentId": "eval-doc-economy-rbi-04",
+        "sourceGroundingScore": 100,
+        "keyConceptCoverageScore": 100,
+        "definitionAccuracyScore": 100,
+        "formulaCoverageScore": 100,
+        "duplicateFreeScore": 55,
+        "unsupportedClaimRate": 0,
+        "citationAccuracyScore": 100,
+        "contentCompletenessScore": 100,
+        "readabilityScore": 100,
+        "overallScore": 96,
+        "details": {
+          "coveredConcepts": [
+            "RBI Establishment (1 April 1935, RBI Act 1934, Hilton Young Commission) & 1949 Nationalization",
+            "Six-Member Monetary Policy Committee (MPC) & CPI Inflation Target (4% +/- 2%)",
+            "Repo Rate & Reverse Repo Rate under Liquidity Adjustment Facility (LAF)",
+            "Cash Reserve Ratio (CRR) vs Statutory Liquidity Ratio (SLR) on NDTL",
+            "Money Multiplier Formula (m = M3 / M0) & Contractionary Policy against Inflation"
+          ],
+          "missedConcepts": [],
+          "matchedDefinitions": [
+            "Repo Rate",
+            "Cash Reserve Ratio"
+          ],
+          "unsupportedClaimsDetected": [],
+          "verifiedCitations": [
+            1,
+            2
+          ]
+        }
+      },
+      "summaryScorecard": {
+        "documentId": "eval-doc-economy-rbi-04",
+        "importantFactPreservationScore": 100,
+        "keyConceptCoverageScore": 100,
+        "unsupportedClaimRate": 0,
+        "nonRepetitionScore": 100,
+        "citationAccuracyScore": 100,
+        "concisenessScore": 95,
+        "readabilityScore": 100,
+        "overallScore": 100,
+        "details": {
+          "compressionRatio": 0.41,
+          "informationDensityPer100Words": 1.75,
+          "preservedFacts": [
+            "eco-f1",
+            "eco-f2",
+            "eco-f3"
+          ],
+          "missedFacts": [],
+          "unsupportedClaimsDetected": []
+        }
+      },
+      "quizScorecard": {
+        "documentId": "eval-doc-economy-rbi-04",
+        "referenceAnswerAccuracyScore": 80,
+        "explanationConsistencyScore": 100,
+        "sourceGroundingScore": 100,
+        "questionClarityScore": 100,
+        "distractorQualityScore": 100,
+        "duplicateQuestionRate": 0,
+        "topicCoverageScore": 100,
+        "citationAccuracyScore": 80,
+        "questionCountComplianceScore": 100,
+        "overallScore": 93,
+        "details": {
+          "requestedCount": 5,
+          "actualCount": 5,
+          "verifiedCorrectQuestions": 4,
+          "pageDistribution": {
+            "1": 3,
+            "2": 2
+          },
+          "flaggedQuestions": [
+            {
+              "questionIndex": 3,
+              "reason": "Selected correct option (\"Definition of Reverse Repo Rate: Reverse Repo Rate\") could not be verified against Page 2 or reference ground truth"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "operationalMetrics": {
+    "totalGenerationsAttempted": 12,
+    "successfulGenerations": 12,
+    "failedGenerations": 0,
+    "successRatePercent": 100,
+    "failureRatePercent": 0,
+    "retryCount": 0,
+    "validationRejectionCount": 4,
+    "latencyMs": {
+      "min": 0.23,
+      "avg": 0.43,
+      "medianP50": 0.41,
+      "p95": 0.6,
+      "max": 0.6
+    },
+    "tokenUsage": {
+      "totalInputTokens": 9782,
+      "totalOutputTokens": 6758,
+      "totalTokens": 16540,
+      "avgInputTokensPerGeneration": 815,
+      "avgOutputTokensPerGeneration": 563
+    },
+    "costUsd": {
+      "costMeasurementType": "estimated_from_configured_token_rates",
+      "configuredRatesUsdPer1MTokens": {
+        "input": 0.15,
+        "output": 0.6
+      },
+      "totalEstimatedCostUsd": 0.005523,
+      "avgEstimatedCostPerGenerationUsd": 0.00046,
+      "byFeature": {
+        "notes": {
+          "count": 4,
+          "avgLatencyMs": 0.48,
+          "totalTokens": 7197,
+          "totalEstimatedCostUsd": 0.002845,
+          "avgEstimatedCostUsd": 0.000711
+        },
+        "summary": {
+          "count": 4,
+          "avgLatencyMs": 0.36,
+          "totalTokens": 4189,
+          "totalEstimatedCostUsd": 0.001095,
+          "avgEstimatedCostUsd": 0.000274
+        },
+        "quiz": {
+          "count": 4,
+          "avgLatencyMs": 0.43,
+          "totalTokens": 5154,
+          "totalEstimatedCostUsd": 0.001583,
+          "avgEstimatedCostUsd": 0.000396
+        }
+      },
+      "byDocument": {
+        "eval-doc-polity-fr-01": {
+          "documentTitle": "Constitutional_Fundamental_Rights_Part_III.pdf",
+          "totalTokens": 3453,
+          "totalEstimatedCostUsd": 0.001122
+        },
+        "eval-doc-physics-mech-02": {
+          "documentTitle": "Classical_Mechanics_Laws_and_Energy.pdf",
+          "totalTokens": 4420,
+          "totalEstimatedCostUsd": 0.001513
+        },
+        "eval-doc-history-freedom-03": {
+          "documentTitle": "Modern_Indian_National_Movement_1885_1947.pdf",
+          "totalTokens": 4658,
+          "totalEstimatedCostUsd": 0.001518
+        },
+        "eval-doc-economy-rbi-04": {
+          "documentTitle": "RBI_Monetary_Policy_and_Inflation_Control.pdf",
+          "totalTokens": 4009,
+          "totalEstimatedCostUsd": 0.00137
+        }
+      }
+    }
+  },
+  "adversarialValidationProbes": [
+    {
+      "probeName": "Reject fabricated page citation (Page 99 on 2-page Polity doc)",
+      "category": "citation_grounding",
+      "rejectedAsExpected": true,
+      "errorMessage": "AI output contains unsupported or fabricated page reference(s) [99] outside the supplied source pages [1, 2]."
+    },
+    {
+      "probeName": "Reject quiz question with explanation contradicting correctOptionIndex",
+      "category": "answer_explanation_consistency",
+      "rejectedAsExpected": true,
+      "errorMessage": "AI quiz validation failed: required 5 valid questions, but only 0 passed quality checks. Details: Question 1: Explanation explicitly states Option D is correct, which contradicts correctOptionIndex=0 (Option A). | Question 2: Explanation explicitly states Option D is correct, which contradicts correctOptionIndex=0 (Option A). | Question 3: Explanation explicitly states Option D is correct, which contradicts correctOptionIndex=0 (Option A)."
+    },
+    {
+      "probeName": "Reject summary on insufficient source text (< 8 words)",
+      "category": "insufficient_source_content",
+      "rejectedAsExpected": true,
+      "errorMessage": "Insufficient source content to generate accurate summary. The selected pages contain only 2 meaningful word(s) (11 characters); at least 8 words and 40 characters of study text are required."
+    },
+    {
+      "probeName": "Reject repetitive filler note content",
+      "category": "repetition_guard",
+      "rejectedAsExpected": true,
+      "errorMessage": "Invalid note structure: generated note content contains excessive repetition."
+    }
+  ],
+  "regressionComparison": {
+    "baselineAvailable": true,
+    "regressionsDetected": [],
+    "deltas": {
+      "notesOverallDelta": 0,
+      "summaryOverallDelta": 0,
+      "quizOverallDelta": 0
+    }
+  }
+}

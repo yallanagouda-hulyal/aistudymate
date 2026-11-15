@@ -1057,7 +1057,66 @@ Strict Grounding & Formatting Rules:
   }
 
   /**
-   * Deterministic mock note generator for testing and offline development
+   * Extract structured sentences, definitions, and formulas directly from source page text
+   * for deterministic offline/mock generation.
+   */
+  private static extractSourceFactsFromPages(pages: Array<{ pageNumber: number; text: string }>): {
+    sentencesWithPages: Array<{ pageNumber: number; sentence: string }>;
+    definitions: Array<{ term: string; explanation: string; pageNumber: number }>;
+    formulas: Array<{ name: string; formula: string; context: string; pageNumber: number }>;
+  } {
+    const sentencesWithPages: Array<{ pageNumber: number; sentence: string }> = [];
+    const definitions: Array<{ term: string; explanation: string; pageNumber: number }> = [];
+    const formulas: Array<{ name: string; formula: string; context: string; pageNumber: number }> = [];
+
+    for (const p of pages) {
+      const raw = (p.text || '').replace(/\s+/g, ' ').trim();
+      if (!raw) continue;
+
+      // Split into sentences
+      const parts = raw
+        .split(/(?<=[.!?])\s+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length >= 15);
+
+      for (const sentence of parts) {
+        sentencesWithPages.push({ pageNumber: p.pageNumber, sentence });
+
+        // Extract explicit "Definition of X: Y" or "X is defined as Y"
+        const defMatch =
+          sentence.match(/Definition of ([^:]+):\s*(.+)/i) ||
+          sentence.match(/^([A-Z][A-Za-z0-9\s()-]{2,45})\s+is\s+defined\s+as\s+(.+)/i);
+        if (defMatch) {
+          const term = defMatch[1].replace(/\(.*\)/, '').trim();
+          const explanation = defMatch[2].trim();
+          if (term.length >= 2 && explanation.length >= 10) {
+            definitions.push({ term, explanation, pageNumber: p.pageNumber });
+          }
+        }
+
+        // Extract explicit "Formula for X: Y" or "Formula: Y"
+        const formulaMatch =
+          sentence.match(/Formula for ([^:]+):\s*([^,.]+)/i) ||
+          sentence.match(/Formula:\s*([^.]+)/i);
+        if (formulaMatch) {
+          const isNamed = formulaMatch.length >= 3 && formulaMatch[2];
+          const name = isNamed ? formulaMatch[1].trim() : `Equation (Page ${p.pageNumber})`;
+          const formulaStr = (isNamed ? formulaMatch[2] : formulaMatch[1]).trim();
+          formulas.push({
+            name,
+            formula: formulaStr,
+            context: `Derived from source text on Page ${p.pageNumber}`,
+            pageNumber: p.pageNumber,
+          });
+        }
+      }
+    }
+
+    return { sentencesWithPages, definitions, formulas };
+  }
+
+  /**
+   * Deterministic mock note generator grounded in actual extracted page text for testing and offline development
    */
   public static generateMockNotes(params: {
     documentTitle: string;
@@ -1067,55 +1126,66 @@ Strict Grounding & Formatting Rules:
   }): { output: AINoteOutput; usage: GenerationUsageResult } {
     const pageNumbers = params.pages.map((p) => p.pageNumber);
     const pageRefs = pageNumbers.length > 0 ? pageNumbers : [1];
-
-    let contentMarkdown = '';
-    const keyPoints: string[] = [];
-    const definitions: Array<{ term: string; explanation: string }> = [];
-    const formulas: Array<{ name: string; formula: string; context?: string }> = [];
-
     const examTitle = (params.targetExam || 'Competitive Exam').toUpperCase();
 
-    if (params.noteType === 'definitions') {
-      contentMarkdown = `## Important Definitions and Terminologies (${examTitle})\n\n` +
-        `This glossary is extracted from **${params.documentTitle}** (Pages ${pageRefs.join(', ')}).\n\n` +
-        `- **Fundamental Rights**: Legal entitlements guaranteed to all citizens under the Constitution.\n` +
-        `- **Sovereign Republic**: State where supreme power is held by the people and their elected representatives.\n` +
-        `- **Judicial Review**: Power of the judiciary to examine legislative acts and administrative actions.`;
-      definitions.push(
-        { term: 'Fundamental Rights', explanation: 'Basic rights guaranteed to citizens under constitutional law.' },
-        { term: 'Judicial Review', explanation: 'Judicial power to examine constitutionality of legislative enactments.' }
-      );
-      keyPoints.push('All definitions correspond directly to source text terminology on Pages ' + pageRefs.join(', '));
-    } else if (params.noteType === 'key_points') {
-      contentMarkdown = `## High-Yield Key Points: ${params.documentTitle}\n\n` +
-        `### Core Exam Takeaways:\n` +
-        `- Focus area identified on Page ${pageRefs[0]}: Constitutional Framework and State Governance.\n` +
-        `- Important Article provisions frequently tested in ${examTitle} tier-1 and tier-2 exams.\n` +
-        `- Direct correlations between legislative structure and citizen rights.\n\n` +
-        `> Note: Grounded in source document without external conjecture.`;
-      keyPoints.push(`Core constitutional framework identified on Page ${pageRefs[0]}`);
-      keyPoints.push(`Legislative-executive division outlined on Page ${pageRefs[pageRefs.length - 1]}`);
-    } else {
-      contentMarkdown = `## ${params.noteType === 'detailed' ? 'Comprehensive' : 'Concise'} Revision Notes\n\n` +
-        `### 1. Overview & Context\n` +
-        `Grounded study analysis for **${params.documentTitle}** referencing pages ${pageRefs.join(', ')}.\n\n` +
-        `### 2. Major Exam Concepts\n` +
-        `- **Core Framework**: Essential principles outlined across the source text.\n` +
-        `- **Syllabus Relevance**: Crucial revision material for upcoming ${examTitle} examinations.\n` +
-        `- **Key Observations**: Distinct provisions noted on pages ${pageRefs.join(', ')}.\n\n` +
-        `### 3. Summary Pointers\n` +
-        `1. Review definitions before mock tests.\n` +
-        `2. Correlate syllabus requirements with source citations.`;
-      keyPoints.push(`Key principles extracted from Page ${pageRefs[0]}`);
-      keyPoints.push(`Revision benchmarks for ${examTitle} syllabus`);
+    const extracted = this.extractSourceFactsFromPages(params.pages);
+
+    const keyPoints: string[] = [];
+    for (const item of extracted.sentencesWithPages.slice(0, 12)) {
+      keyPoints.push(`${item.sentence} [Page ${item.pageNumber}]`);
+    }
+    if (keyPoints.length === 0) {
+      keyPoints.push(`Key principles extracted from Page ${pageRefs[0]} of ${params.documentTitle}.`);
+    }
+
+    const definitions: Array<{ term: string; explanation: string }> = extracted.definitions.map(
+      (d) => ({
+        term: d.term,
+        explanation: `${d.explanation} (Page ${d.pageNumber})`,
+      })
+    );
+    if (definitions.length === 0 && extracted.sentencesWithPages.length > 0) {
+      const first = extracted.sentencesWithPages[0];
       definitions.push({
-        term: 'Constitutional Supremacy',
-        explanation: 'The doctrine that the constitution is the supreme law of the land.',
+        term: `Core Principle (Page ${first.pageNumber})`,
+        explanation: first.sentence,
       });
     }
 
-    const inputTokens = 850;
-    const outputTokens = 420;
+    const formulas: Array<{ name: string; formula: string; context?: string }> =
+      extracted.formulas.map((f) => ({
+        name: f.name,
+        formula: f.formula,
+        context: f.context,
+      }));
+
+    const pageSections = params.pages
+      .map((p) => {
+        const pageSentences = extracted.sentencesWithPages
+          .filter((s) => s.pageNumber === p.pageNumber)
+          .map((s) => `- ${s.sentence} *(Page ${p.pageNumber})*`)
+          .join('\n');
+        return `### Page ${p.pageNumber} Study Breakdown\n${pageSentences || `- ${p.text.trim()} *(Page ${p.pageNumber})*`}`;
+      })
+      .join('\n\n');
+
+    const contentMarkdown =
+      `## ${params.noteType === 'detailed' ? 'Comprehensive' : 'Structured'} Revision Notes: ${params.documentTitle} (${examTitle})\n\n` +
+      `### 1. Source-Grounded Study Breakdown (Pages ${pageRefs.join(', ')})\n\n` +
+      `${pageSections}\n\n` +
+      (definitions.length > 0
+        ? `### 2. Key Definitions & Concepts\n` +
+          definitions.map((d) => `- **${d.term}**: ${d.explanation}`).join('\n') +
+          '\n\n'
+        : '') +
+      (formulas.length > 0
+        ? `### 3. Essential Formulas\n` +
+          formulas.map((f) => `- **${f.name}**: \`${f.formula}\` — ${f.context}`).join('\n')
+        : '');
+
+    const totalInputChars = params.pages.reduce((acc, p) => acc + (p.text?.length || 0), 0);
+    const inputTokens = Math.max(120, Math.round(totalInputChars / 4) + 180);
+    const outputTokens = Math.max(100, Math.round(contentMarkdown.length / 4));
     const totalTokens = inputTokens + outputTokens;
     const estimatedCost = this.calculateCost(inputTokens, outputTokens);
 
@@ -1138,7 +1208,7 @@ Strict Grounding & Formatting Rules:
   }
 
   /**
-   * Deterministic mock summary generator for testing and offline development
+   * Deterministic mock summary generator grounded in actual extracted page text
    */
   public static generateMockSummary(params: {
     documentTitle: string;
@@ -1149,22 +1219,47 @@ Strict Grounding & Formatting Rules:
     const pageNumbers = params.pages.map((p) => p.pageNumber);
     const pageRefs = pageNumbers.length > 0 ? pageNumbers : [1];
 
-    const examTitle = (params.targetExam || 'Competitive Exam').toUpperCase();
+    const extracted = this.extractSourceFactsFromPages(params.pages);
+
+    const perPageHighlights: string[] = [];
+    const keyTakeaways: string[] = [];
+
+    for (const p of params.pages) {
+      const pageSentences = extracted.sentencesWithPages.filter(
+        (s) => s.pageNumber === p.pageNumber
+      );
+      if (pageSentences.length > 0) {
+        // First 2 sentences go into narrative summary content
+        const narrativeSentences = pageSentences
+          .slice(0, 2)
+          .map((s) => s.sentence)
+          .join(' ');
+        perPageHighlights.push(`[Page ${p.pageNumber}] ${narrativeSentences}`);
+
+        // Remaining high-yield sentences (with numbers/definitions/facts) go into distinct keyTakeaways
+        const remaining = pageSentences.slice(2);
+        const takeawayCandidates = remaining.length > 0 ? remaining : pageSentences.slice(0, 1);
+        for (const item of takeawayCandidates) {
+          keyTakeaways.push(`${item.sentence} (Page ${item.pageNumber})`);
+        }
+      } else if (p.text.trim()) {
+        perPageHighlights.push(`[Page ${p.pageNumber}] ${p.text.trim().slice(0, 200)}`);
+      }
+    }
 
     const summaryContent =
-      `This summary provides a concise factual overview of "${params.documentTitle}" ` +
-      `across pages ${pageRefs.join(', ')}. The document covers vital subjects relevant for ` +
-      `${examTitle} aspirants, highlighting organizational frameworks, statutory guidelines, and core definitions. ` +
-      `All conclusions reflect the provided text directly without unsupported embellishments.`;
+      `Executive Summary of "${params.documentTitle}" (Pages ${pageRefs.join(', ')}):\n\n` +
+      perPageHighlights.join('\n\n');
 
-    const keyTakeaways = [
-      `Primary governance and statutory principles detailed on Page ${pageRefs[0]}.`,
-      `Critical exam-oriented concepts highlighted across pages ${pageRefs.join(', ')}.`,
-      `Direct syllabus relevance for ${examTitle} prelims and mains preparation.`,
-    ];
+    if (keyTakeaways.length === 0) {
+      keyTakeaways.push(
+        `Core concepts summarized from ${params.documentTitle} across pages ${pageRefs.join(', ')}.`
+      );
+    }
 
-    const inputTokens = 650;
-    const outputTokens = 260;
+    const totalInputChars = params.pages.reduce((acc, p) => acc + (p.text?.length || 0), 0);
+    const inputTokens = Math.max(100, Math.round(totalInputChars / 4) + 150);
+    const outputTokens = Math.max(80, Math.round(summaryContent.length / 4));
     const totalTokens = inputTokens + outputTokens;
     const estimatedCost = this.calculateCost(inputTokens, outputTokens);
 
@@ -1185,7 +1280,7 @@ Strict Grounding & Formatting Rules:
   }
 
   /**
-   * Deterministic mock quiz generator for testing and offline development
+   * Deterministic mock quiz generator grounded in actual extracted page sentences
    */
   public static generateMockQuiz(params: {
     documentTitle: string;
@@ -1198,22 +1293,66 @@ Strict Grounding & Formatting Rules:
     const pageRefs = pageNumbers.length > 0 ? pageNumbers : [1];
     const examTitle = (params.targetExam || 'Competitive Exam').toUpperCase();
 
+    const extracted = this.extractSourceFactsFromPages(params.pages);
     const questions: AIQuizQuestion[] = [];
     const count = params.numQuestions || 5;
 
+    // Group extracted sentences by page for round-robin page coverage
+    const sentencesByPage = new Map<number, Array<{ pageNumber: number; sentence: string }>>();
+    for (const p of pageRefs) {
+      sentencesByPage.set(
+        p,
+        extracted.sentencesWithPages.filter((s) => s.pageNumber === p)
+      );
+    }
+
     for (let i = 1; i <= count; i++) {
-      const pageNum = pageRefs[(i - 1) % pageRefs.length];
+      const targetPage = pageRefs[(i - 1) % pageRefs.length];
+      const pagePool = sentencesByPage.get(targetPage) || [];
+      const poolIndex = Math.floor((i - 1) / pageRefs.length);
+      const factEntry =
+        pagePool.length > 0
+          ? pagePool[poolIndex % pagePool.length]
+          : extracted.sentencesWithPages.length > 0
+          ? extracted.sentencesWithPages[(i - 1) % extracted.sentencesWithPages.length]
+          : null;
+
+      const resolvedPage = factEntry ? factEntry.pageNumber : targetPage;
+      const factStatement = factEntry
+        ? factEntry.sentence.slice(0, 220)
+        : `Key concept ${i} represents the primary statutory principle defined on Page ${resolvedPage}.`;
+
+      // Extract distinctive subject phrase from factStatement so each question stem is distinct
+      const topicWords = factStatement
+        .replace(/[^A-Za-z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 4)
+        .slice(0, 5)
+        .join(' ');
+
+      const correctIdx = (i - 1) % 4;
+      const distractors = [
+        `The source text states that this provision was permanently repealed in 1901 (contradicts Page ${resolvedPage}).`,
+        `The source text restricts this principle exclusively to private international corporations (unsupported by Page ${resolvedPage}).`,
+        `The source text declares that this rule has zero applicability or quantitative effect (contradicts Page ${resolvedPage}).`,
+      ];
+
+      const options: string[] = [];
+      let dIdx = 0;
+      for (let optPos = 0; optPos < 4; optPos++) {
+        if (optPos === correctIdx) {
+          options.push(factStatement);
+        } else {
+          options.push(distractors[dIdx++]);
+        }
+      }
+
       questions.push({
-        questionText: `Based on Page ${pageNum} of ${params.documentTitle}, which of the following statements is accurate regarding key exam concept ${i}?`,
-        options: [
-          `Key concept ${i} represents the primary statutory principle defined on Page ${pageNum}.`,
-          `Key concept ${i} was revoked under historical administrative amendments.`,
-          `Key concept ${i} is exclusively applicable to non-governmental entities.`,
-          `Key concept ${i} applies solely during emergency sessions of parliament.`,
-        ],
-        correctOptionIndex: 0,
-        explanation: `According to the source document on Page ${pageNum}, concept ${i} is established as a core statutory principle for ${examTitle}.`,
-        sourcePageNumber: pageNum,
+        questionText: `Regarding "${topicWords || `Concept ${i}`}" on Page ${resolvedPage} of ${params.documentTitle} (Item ${i}), which statement is verified by the source text?`,
+        options,
+        correctOptionIndex: correctIdx,
+        explanation: `According to Page ${resolvedPage} of ${params.documentTitle}, the source explicitly states: "${factStatement}"`,
+        sourcePageNumber: resolvedPage,
         difficulty:
           params.difficulty === 'mixed'
             ? i % 3 === 0
@@ -1225,8 +1364,9 @@ Strict Grounding & Formatting Rules:
       });
     }
 
-    const inputTokens = 800;
-    const outputTokens = 450;
+    const totalInputChars = params.pages.reduce((acc, p) => acc + (p.text?.length || 0), 0);
+    const inputTokens = Math.max(150, Math.round(totalInputChars / 4) + 200);
+    const outputTokens = Math.max(180, questions.length * 90);
     const totalTokens = inputTokens + outputTokens;
     const estimatedCost = this.calculateCost(inputTokens, outputTokens);
 

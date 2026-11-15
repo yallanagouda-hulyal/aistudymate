@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import { DocumentController } from '../controllers/document.controller.js';
 import { authenticateStudent } from '../middlewares/auth.middleware.js';
+import { uploadRateLimiter } from '../middlewares/rateLimiter.js';
 
 const router = Router();
 
@@ -56,8 +57,8 @@ function handleUploadMiddleware(req: Request, res: Response, next: NextFunction)
 // All document routes require authentication
 router.use(authenticateStudent);
 
-// POST /api/documents/upload - Upload a new PDF
-router.post('/upload', handleUploadMiddleware, DocumentController.uploadDocument);
+// POST /api/documents/upload - Upload a new PDF (Rate limited to 10 uploads / 15 mins)
+router.post('/upload', uploadRateLimiter, handleUploadMiddleware, DocumentController.uploadDocument);
 
 // GET /api/documents - List all documents for authenticated student
 router.get('/', DocumentController.listDocuments);

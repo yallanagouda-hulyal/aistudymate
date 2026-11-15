@@ -17,6 +17,12 @@ export function createApp(configOverride?: AppConfigOverride): express.Applicati
   const app = express();
   const allowedOrigins = configOverride?.allowedOrigins || env.ALLOWED_ORIGINS;
 
+  // Safe reverse-proxy configuration:
+  // Render and standard PaaS providers place a single reverse proxy layer in front of the application.
+  // Setting trust proxy to 1 tells Express to trust exactly 1 hop (the immediate reverse proxy).
+  // This prevents IP spoofing via fabricated X-Forwarded-For headers while ensuring req.ip accurately reflects the client.
+  app.set('trust proxy', 1);
+
   // Basic Security & Parsing Middlewares with hardened CORS
   app.use(
     cors({

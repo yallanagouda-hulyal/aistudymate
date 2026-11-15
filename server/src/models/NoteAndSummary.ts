@@ -155,7 +155,7 @@ export interface IMindMap extends MongooseDocument {
 
 const mindMapSchema = new Schema<IMindMap>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'Student', required: true, index: true },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
     title: { type: String, required: true, trim: true },
     examCode: { type: String, default: 'ssc', index: true },
@@ -201,7 +201,7 @@ export interface IFlashcard extends MongooseDocument {
 
 const flashcardSchema = new Schema<IFlashcard>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'User', required: true, index: true },
+    userId: { type: Schema.Types.ObjectId, ref: 'Student', required: true, index: true },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', index: true },
     deckName: { type: String, required: true, trim: true, index: true },
     frontQuestion: { type: String, required: true },

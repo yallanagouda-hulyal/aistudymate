@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { Student } from '../models/Student.js';
 import { DocumentModel } from '../models/Document.js';
 import { Note, Summary } from '../models/NoteAndSummary.js';
-import { StudyPack, QuizAttempt } from '../models/QuizAndQuestion.js';
+import { QuizAttempt } from '../models/Quiz.js';
 import { updateProfileSchema } from '../validators/student.validator.js';
 
 export class StudentController {
@@ -20,20 +20,20 @@ export class StudentController {
         documentCount,
         notesCount,
         summariesCount,
-        studyPacksCount,
         quizAttemptsCount,
         completedAttempts,
       ] = await Promise.all([
         DocumentModel.countDocuments({ $or: [{ studentId }, { userId: studentId }] }),
         Note.countDocuments({ userId: studentId }),
         Summary.countDocuments({ userId: studentId }),
-        StudyPack.countDocuments({ userId: studentId }),
         QuizAttempt.countDocuments({ userId: studentId }),
         QuizAttempt.find({ userId: studentId, status: 'completed' })
           .select('scorePercentage timeSpentSeconds totalQuestions correctAnswers createdAt')
           .sort({ createdAt: -1 })
           .limit(10),
       ]);
+
+      const studyPacksCount = 0;
 
       // Calculate real average score percentage
       let averageScore = 0;

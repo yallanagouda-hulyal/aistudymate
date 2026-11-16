@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 export const updateProfileSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100).optional(),
-  preferredLanguage: z.enum(['English', 'Kannada']).optional(),
+  preferredLanguage: z.enum(['English']).optional(),
   targetExams: z
     .array(z.string().min(1))
     .min(1, 'Please select at least one target exam')

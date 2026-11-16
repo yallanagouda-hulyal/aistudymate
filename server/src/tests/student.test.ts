@@ -155,7 +155,7 @@ async function runStudentDashboardTests() {
     {
       const updatePayload = {
         name: 'Pooja S. Sharma',
-        preferredLanguage: 'Kannada',
+        preferredLanguage: 'English',
         targetExams: ['ssc', 'police', 'state-gov'],
         subjects: ['gen_studies', 'kannada', 'science'],
         dailyStudyGoal: 60,
@@ -179,10 +179,10 @@ async function runStudentDashboardTests() {
         res.status === 200 &&
         data.success === true &&
         data.data.student.name === 'Pooja S. Sharma' &&
-        data.data.student.preferredLanguage === 'Kannada' &&
+        data.data.student.preferredLanguage === 'English' &&
         dbStudent !== null &&
         dbStudent.name === 'Pooja S. Sharma' &&
-        dbStudent.preferredLanguage === 'Kannada' &&
+        dbStudent.preferredLanguage === 'English' &&
         dbStudent.dailyStudyGoal === 60 &&
         dbStudent.targetExams.length === 3 &&
         dbStudent.targetExams.includes('police');
@@ -237,7 +237,7 @@ async function runStudentDashboardTests() {
       const passed =
         res.status === 200 &&
         data.data.student.name === 'Pooja S. Sharma' &&
-        data.data.student.preferredLanguage === 'Kannada' &&
+        data.data.student.preferredLanguage === 'English' &&
         data.data.todayProgress.goalMinutes === 60;
 
       results.push({

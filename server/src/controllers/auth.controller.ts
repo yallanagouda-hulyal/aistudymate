@@ -118,9 +118,9 @@ export class AuthController {
 
       const { email, password } = parsed.data;
 
-      // Find student
-      const student = await Student.findOne({ email });
-      if (!student) {
+      // Find student (explicitly select password hash for verification; excluded by default in schema)
+      const student = await Student.findOne({ email }).select('+password');
+      if (!student || !student.password) {
         res.status(401).json({
           success: false,
           error: {

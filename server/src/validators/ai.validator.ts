@@ -66,6 +66,7 @@ export const generateQuizSchema = z.object({
 });
 
 export const submitQuizAttemptSchema = z.object({
+  submissionId: z.string().trim().min(1).max(128).optional(),
   answers: z.array(
     z.object({
       questionIndex: z.number().int().min(0),

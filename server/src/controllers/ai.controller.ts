@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Request, Response } from 'express';
 import { AIJob } from '../models/AIJob.js';
 import { Note, Summary } from '../models/NoteAndSummary.js';
@@ -669,7 +670,34 @@ export class AIController {
         return;
       }
 
-      const { answers, timeSpentSeconds = 0 } = validation.data;
+      const { submissionId, answers, timeSpentSeconds = 0 } = validation.data;
+      const totalQuestions = quiz.questions.length;
+
+      const seenQuestionIndices = new Set<number>();
+      for (const ans of answers) {
+        if (ans.questionIndex < 0 || ans.questionIndex >= totalQuestions) {
+          res.status(400).json({
+            success: false,
+            error: {
+              message: `Question index ${ans.questionIndex} is out of bounds for this quiz (0 to ${totalQuestions - 1}).`,
+              statusCode: 400,
+            },
+          });
+          return;
+        }
+        if (seenQuestionIndices.has(ans.questionIndex)) {
+          res.status(400).json({
+            success: false,
+            error: {
+              message: `Duplicate answer submitted for question index ${ans.questionIndex}.`,
+              statusCode: 400,
+            },
+          });
+          return;
+        }
+        seenQuestionIndices.add(ans.questionIndex);
+      }
+
       let correctCount = 0;
 
       const gradedAnswers = answers.map((ans) => {
@@ -686,34 +714,103 @@ export class AIController {
         };
       });
 
-      const totalQuestions = quiz.questions.length;
       const answeredCount = answers.length;
       const unansweredCount = Math.max(0, totalQuestions - answeredCount);
       const incorrectAnswers = answeredCount - correctCount;
       const scorePercentage = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
 
-      const attempt = await QuizAttempt.create({
-        studentId: student._id,
-        quizId: quiz._id,
-        documentId: quiz.documentId,
-        answers: gradedAnswers,
-        totalQuestions,
-        correctAnswers: correctCount,
-        incorrectAnswers,
-        unansweredCount,
-        scorePercentage,
-        timeSpentSeconds,
-        status: 'completed',
-        startedAt: new Date(Date.now() - timeSpentSeconds * 1000),
-        completedAt: new Date(),
-      });
+      const canonicalAnswers = [...gradedAnswers]
+        .sort((a, b) => a.questionIndex - b.questionIndex)
+        .map((a) => ({
+          questionIndex: a.questionIndex,
+          selectedOptionIndex: a.selectedOptionIndex,
+        }));
 
-      // Update Quiz statistics
-      quiz.totalAttemptsCount = (quiz.totalAttemptsCount || 0) + 1;
-      if (scorePercentage > (quiz.highestScore || 0)) {
-        quiz.highestScore = scorePercentage;
+      const submissionKey = submissionId
+        ? `id:${submissionId}`
+        : `fp:${crypto
+            .createHash('sha256')
+            .update(
+              JSON.stringify({
+                answers: canonicalAnswers,
+                timeSpentSeconds,
+              })
+            )
+            .digest('hex')}`;
+
+      const now = new Date();
+      let attempt;
+      let isNewAttempt = false;
+
+      try {
+        const upsertRes = await QuizAttempt.findOneAndUpdate(
+          {
+            studentId: student._id,
+            quizId: quiz._id,
+            submissionKey,
+          },
+          {
+            $setOnInsert: {
+              studentId: student._id,
+              quizId: quiz._id,
+              documentId: quiz.documentId,
+              submissionKey,
+              answers: gradedAnswers,
+              totalQuestions,
+              correctAnswers: correctCount,
+              incorrectAnswers,
+              unansweredCount,
+              scorePercentage,
+              timeSpentSeconds,
+              status: 'completed',
+              startedAt: new Date(now.getTime() - timeSpentSeconds * 1000),
+              completedAt: now,
+            },
+          },
+          {
+            upsert: true,
+            new: true,
+            includeResultMetadata: true,
+          }
+        );
+
+        attempt = upsertRes.value!;
+        isNewAttempt = !upsertRes.lastErrorObject?.updatedExisting;
+      } catch (dupErr: any) {
+        if (dupErr && dupErr.code === 11000) {
+          attempt = await QuizAttempt.findOne({
+            studentId: student._id,
+            quizId: quiz._id,
+            submissionKey,
+          });
+          isNewAttempt = false;
+        } else {
+          throw dupErr;
+        }
       }
-      await quiz.save();
+
+      if (!attempt) {
+        res.status(500).json({
+          success: false,
+          error: {
+            message: 'Failed to record quiz attempt.',
+            statusCode: 500,
+          },
+        });
+        return;
+      }
+
+      // Atomically update Quiz statistics only for newly created, completed, valid attempts
+      if (isNewAttempt && attempt.status === 'completed') {
+        await Quiz.findOneAndUpdate(
+          { _id: quiz._id, studentId: student._id },
+          {
+            $inc: { totalAttemptsCount: 1 },
+            $max: { highestScore: scorePercentage },
+          },
+          { new: true }
+        );
+      }
 
       res.status(200).json({
         success: true,
@@ -804,8 +901,8 @@ export class AIController {
         return;
       }
 
-      // Clean up all related attempts
-      await QuizAttempt.deleteMany({ quizId: id });
+      // Clean up all related attempts scoped by student ownership
+      await QuizAttempt.deleteMany({ quizId: quiz._id, studentId: student._id });
 
       res.status(200).json({
         success: true,

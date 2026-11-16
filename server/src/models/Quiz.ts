@@ -142,6 +142,7 @@ export interface IQuizAttempt extends MongooseDocument {
   userId?: mongoose.Types.ObjectId;
   quizId: mongoose.Types.ObjectId;
   documentId?: mongoose.Types.ObjectId | null;
+  submissionKey?: string;
   answers: IQuizAnswerSubmission[];
   totalQuestions: number;
   correctAnswers: number;
@@ -177,6 +178,10 @@ const quizAttemptSchema = new Schema<IQuizAttempt>(
       default: null,
       index: true,
     },
+    submissionKey: {
+      type: String,
+      trim: true,
+    },
     answers: [
       {
         questionIndex: { type: Number, required: true },
@@ -204,6 +209,10 @@ const quizAttemptSchema = new Schema<IQuizAttempt>(
 );
 
 quizAttemptSchema.index({ studentId: 1, quizId: 1, createdAt: -1 });
+quizAttemptSchema.index(
+  { studentId: 1, quizId: 1, submissionKey: 1 },
+  { unique: true, partialFilterExpression: { submissionKey: { $type: 'string' } } }
+);
 
 export const QuizAttempt =
   (mongoose.models.QuizAttempt as mongoose.Model<IQuizAttempt>) ||

@@ -41,7 +41,7 @@ async function runAuthTests() {
           name: 'Ramesh Patil',
           email: testEmail,
           password: testPassword,
-          preferredLanguage: 'Kannada',
+          preferredLanguage: 'English',
         }),
       });
 
@@ -278,7 +278,7 @@ async function runAuthTests() {
     {
       const onboardingPayload = {
         name: 'Ramesh Patil',
-        preferredLanguage: 'Kannada',
+        preferredLanguage: 'English',
         targetExams: ['ssc', 'police'],
         subjects: ['gen_studies', 'kannada', 'quant'],
         dailyStudyGoal: 60,

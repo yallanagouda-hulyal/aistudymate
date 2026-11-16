@@ -15,7 +15,7 @@ export const registerSchema = z.object({
     .string({ required_error: 'Password is required' })
     .min(6, 'Password must be at least 6 characters long')
     .max(100, 'Password cannot exceed 100 characters'),
-  preferredLanguage: z.enum(['English', 'Kannada']).default('English'),
+  preferredLanguage: z.enum(['English']).default('English'),
 });
 
 export const loginSchema = z.object({
@@ -31,7 +31,7 @@ export const loginSchema = z.object({
 
 export const onboardingSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').optional(),
-  preferredLanguage: z.enum(['English', 'Kannada']),
+  preferredLanguage: z.enum(['English']).default('English'),
   targetExams: z
     .array(z.string().min(1))
     .min(1, 'Please select at least one target examination'),

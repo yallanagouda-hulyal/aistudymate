@@ -20,6 +20,7 @@
     "test:quality": "tsx src/tests/ai-quality.test.ts",
     "test:benchmark": "tsx src/tests/ai-benchmark.test.ts",
     "test:integrity": "tsx src/tests/data-integrity.test.ts",
+    "test:schema": "tsx src/tests/schema-security.test.ts",
     "eval:benchmark": "tsx src/tests/ai-benchmark.test.ts"
   },
   "dependencies": {

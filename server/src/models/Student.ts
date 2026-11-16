@@ -4,7 +4,7 @@ export interface IStudent extends MongooseDocument {
   name: string;
   email: string;
   password: string;
-  preferredLanguage: 'English' | 'Kannada';
+  preferredLanguage: 'English';
   targetExams: string[];
   subjects: string[];
   dailyStudyGoal: number; // in minutes
@@ -31,10 +31,11 @@ const studentSchema = new Schema<IStudent>(
     password: {
       type: String,
       required: true,
+      select: false,
     },
     preferredLanguage: {
       type: String,
-      enum: ['English', 'Kannada'],
+      enum: ['English'],
       default: 'English',
     },
     targetExams: {
@@ -59,6 +60,18 @@ const studentSchema = new Schema<IStudent>(
   },
   {
     timestamps: true,
+    toJSON: {
+      transform(_doc, ret: Record<string, unknown>) {
+        delete ret.password;
+        return ret;
+      },
+    },
+    toObject: {
+      transform(_doc, ret: Record<string, unknown>) {
+        delete ret.password;
+        return ret;
+      },
+    },
   }
 );
 

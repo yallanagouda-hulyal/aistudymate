@@ -18,7 +18,7 @@ export interface INote extends MongooseDocument {
   examCode: string;
   subjectCode?: string;
   topicCode?: string;
-  language: 'en' | 'kn';
+  language: 'en';
   content: string;
   contentMarkdown: string; // alias
   keyPoints: string[];
@@ -50,7 +50,7 @@ const noteSchema = new Schema<INote>(
     examCode: { type: String, default: 'ssc', index: true },
     subjectCode: { type: String },
     topicCode: { type: String },
-    language: { type: String, enum: ['en', 'kn'], default: 'en' },
+    language: { type: String, enum: ['en'], default: 'en' },
     content: { type: String, required: true, alias: 'contentMarkdown' },
     keyPoints: { type: [String], default: [] },
     definitions: [
@@ -96,7 +96,7 @@ export interface ISummary extends MongooseDocument {
   title: string;
   summaryType: SummaryType;
   examCode: string;
-  language: 'en' | 'kn';
+  language: 'en';
   content: string;
   summaryText: string; // alias
   keyTakeaways: string[];
@@ -124,7 +124,7 @@ const summarySchema = new Schema<ISummary>(
       default: 'short',
     },
     examCode: { type: String, default: 'ssc', index: true },
-    language: { type: String, enum: ['en', 'kn'], default: 'en' },
+    language: { type: String, enum: ['en'], default: 'en' },
     content: { type: String, required: true, alias: 'summaryText' },
     keyTakeaways: { type: [String], default: [] },
     pageReferences: { type: [Number], default: [], alias: 'sourcePageReferences' },
@@ -154,11 +154,12 @@ export interface IMindMapEdge {
 }
 
 export interface IMindMap extends MongooseDocument {
-  userId: mongoose.Types.ObjectId;
-  documentId?: mongoose.Types.ObjectId;
+  studentId: mongoose.Types.ObjectId;
+  userId?: mongoose.Types.ObjectId;
+  documentId?: mongoose.Types.ObjectId | null;
   title: string;
   examCode: string;
-  language: 'en' | 'kn';
+  language: 'en';
   nodes: IMindMapNode[];
   edges: IMindMapEdge[];
   createdAt: Date;
@@ -167,11 +168,17 @@ export interface IMindMap extends MongooseDocument {
 
 const mindMapSchema = new Schema<IMindMap>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'Student', required: true, index: true },
+    studentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Student',
+      required: true,
+      index: true,
+      alias: 'userId',
+    },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', default: null, index: true },
     title: { type: String, required: true, trim: true },
     examCode: { type: String, default: 'ssc', index: true },
-    language: { type: String, enum: ['en', 'kn'], default: 'en' },
+    language: { type: String, enum: ['en'], default: 'en' },
     nodes: [
       {
         id: { type: String, required: true },
@@ -191,16 +198,19 @@ const mindMapSchema = new Schema<IMindMap>(
   { timestamps: true }
 );
 
+mindMapSchema.index({ studentId: 1, createdAt: -1 });
+
 export const MindMap = mongoose.model<IMindMap>('MindMap', mindMapSchema);
 
 export interface IFlashcard extends MongooseDocument {
-  userId: mongoose.Types.ObjectId;
-  documentId?: mongoose.Types.ObjectId;
+  studentId: mongoose.Types.ObjectId;
+  userId?: mongoose.Types.ObjectId;
+  documentId?: mongoose.Types.ObjectId | null;
   deckName: string;
   frontQuestion: string;
   backAnswer: string;
   explanation?: string;
-  language: 'en' | 'kn';
+  language: 'en';
   difficulty: 'easy' | 'medium' | 'hard';
   intervalDays: number;
   easeFactor: number;
@@ -213,13 +223,19 @@ export interface IFlashcard extends MongooseDocument {
 
 const flashcardSchema = new Schema<IFlashcard>(
   {
-    userId: { type: Schema.Types.ObjectId, ref: 'Student', required: true, index: true },
+    studentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'Student',
+      required: true,
+      index: true,
+      alias: 'userId',
+    },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', default: null, index: true },
     deckName: { type: String, required: true, trim: true, index: true },
     frontQuestion: { type: String, required: true },
     backAnswer: { type: String, required: true },
     explanation: { type: String },
-    language: { type: String, enum: ['en', 'kn'], default: 'en' },
+    language: { type: String, enum: ['en'], default: 'en' },
     difficulty: { type: String, enum: ['easy', 'medium', 'hard'], default: 'medium' },
     intervalDays: { type: Number, default: 1 },
     easeFactor: { type: Number, default: 2.5 },
@@ -229,5 +245,8 @@ const flashcardSchema = new Schema<IFlashcard>(
   },
   { timestamps: true }
 );
+
+flashcardSchema.index({ studentId: 1, nextReviewDate: 1 });
+flashcardSchema.index({ studentId: 1, createdAt: -1 });
 
 export const Flashcard = mongoose.model<IFlashcard>('Flashcard', flashcardSchema);

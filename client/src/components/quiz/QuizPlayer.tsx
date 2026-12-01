@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Clock,
   ChevronLeft,
@@ -10,27 +10,402 @@ import {
   Check,
   Send,
   RotateCcw,
+  BookOpen,
+  ExternalLink,
+  Keyboard,
+  Shuffle,
+  Loader2,
+  CloudOff,
 } from 'lucide-react';
-import { QuizItem, QuizQuestionItem, QuizAttemptItem } from '../../types/ai';
+import {
+  QuizItem,
+  QuizQuestionItem,
+  QuizAttemptItem,
+  QuizDisplayOrder,
+} from '../../types/ai';
 import { aiApi } from '../../services/aiApi';
+import { ExamCountdownTimer } from '../mock/ExamCountdownTimer';
+import {
+  shuffleQuizForRetake,
+  mapSubmissionAnswers,
+  ShuffledQuestionItem,
+} from '../../utils/quizShuffle';
 
 interface QuizPlayerProps {
   quiz: QuizItem;
   onExit: () => void;
   onComplete: (result: { attempt: QuizAttemptItem; questions: QuizQuestionItem[] }) => void;
+  onNavigateToPage?: (pageNumber: number) => void;
+  isRetake?: boolean;
+  rng?: () => number;
 }
 
-export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete }) => {
+export const QuizPlayer: React.FC<QuizPlayerProps> = ({
+  quiz,
+  onExit,
+  onComplete,
+  onNavigateToPage,
+  isRetake = false,
+  rng,
+}) => {
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
   const [markedForReview, setMarkedForReview] = useState<Record<number, boolean>>({});
   const [timeSpentSeconds, setTimeSpentSeconds] = useState<number>(0);
 
+  // Initialize questions (shuffled on retake, or standard on initial attempt)
+  const [activeQuestions, setActiveQuestions] = useState<ShuffledQuestionItem[]>(() => {
+    if (isRetake) {
+      const { questions } = shuffleQuizForRetake(quiz.questions, {
+        shuffleQuestions: true,
+        shuffleOptions: true,
+        rng,
+      });
+      return questions;
+    }
+    return quiz.questions.map((q, idx) => ({
+      ...q,
+      originalQuestionIndex: idx,
+      optionOriginalIndices: Array.from({ length: q.options.length }, (_, i) => i),
+    }));
+  });
+
+  // Distinguish competitive mock test from practice quiz
+  const isMock = quiz.testType === 'mock_test';
+
+  // Unique idempotency submissionId per quiz attempt session
+  const [submissionId, setSubmissionId] = useState<string>(
+    () => `attempt_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
+  );
+
+  // Server-authoritative exam deadline for mock tests
+  const [examDeadline, setExamDeadline] = useState<Date | string | null>(() => {
+    if (isMock && quiz.durationMinutes) {
+      return new Date(Date.now() + quiz.durationMinutes * 60 * 1000);
+    }
+    return null;
+  });
+
   // Submission & Modals
   const [showSubmitConfirm, setShowSubmitConfirm] = useState<boolean>(false);
   const [showExitConfirm, setShowExitConfirm] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isAutoSubmitting, setIsAutoSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const isSubmittingRef = useRef<boolean>(false);
+
+  // Autosave state & references for Mock Tests
+  const [, setActiveAttemptId] = useState<string | null>(null);
+  const [autosaveStatus, setAutosaveStatus] = useState<
+    'saved' | 'saving' | 'error' | 'offline' | null
+  >(isMock ? 'saved' : null);
+  const [, setLastSavedAt] = useState<Date | null>(null);
+
+  const activeAttemptIdRef = useRef<string | null>(null);
+  const currentRevisionRef = useRef<number>(0);
+  const latestSavedRevisionRef = useRef<number>(0);
+  const hasUnsavedChangesRef = useRef<boolean>(false);
+  const autosaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const selectedAnswersRef = useRef<Record<number, number>>(selectedAnswers);
+  const markedForReviewRef = useRef<Record<number, boolean>>(markedForReview);
+  const activeQuestionsRef = useRef<ShuffledQuestionItem[]>(activeQuestions);
+
+  // Keep refs synchronized with state
+  useEffect(() => {
+    selectedAnswersRef.current = selectedAnswers;
+  }, [selectedAnswers]);
+
+  useEffect(() => {
+    markedForReviewRef.current = markedForReview;
+  }, [markedForReview]);
+
+  useEffect(() => {
+    activeQuestionsRef.current = activeQuestions;
+  }, [activeQuestions]);
+
+  // Initialize server-authoritative mock test session (or resume active session)
+  useEffect(() => {
+    if (!isMock) return;
+
+    let isMounted = true;
+
+    // Build initial display order for server persistence
+    const initialDisplayOrder: QuizDisplayOrder = {
+      questionIds: activeQuestions.map((q) => q.questionId),
+      optionOrders: activeQuestions.reduce((acc, q) => {
+        acc[q.questionId] = q.optionOriginalIndices;
+        return acc;
+      }, {} as Record<string, number[]>),
+    };
+
+    aiApi
+      .startQuizAttempt(quiz._id, {
+        submissionId,
+        displayOrder: initialDisplayOrder,
+      })
+      .then((data) => {
+        if (!isMounted) return;
+        if (data.deadline) {
+          setExamDeadline(data.deadline);
+        }
+        if (data.submissionId) {
+          setSubmissionId(data.submissionId);
+        }
+        if (data.attemptId) {
+          setActiveAttemptId(data.attemptId);
+          activeAttemptIdRef.current = data.attemptId;
+        }
+
+        // If resuming an active session with saved display order, restore question layout
+        let currentQuestions = activeQuestions;
+        if (
+          data.isResumed &&
+          data.displayOrder?.questionIds &&
+          data.displayOrder.questionIds.length > 0
+        ) {
+          const reconstructed: ShuffledQuestionItem[] = [];
+          const questionMap = new Map<string, { q: QuizQuestionItem; origIdx: number }>();
+          quiz.questions.forEach((q, origIdx) => {
+            questionMap.set(q.questionId, { q, origIdx });
+          });
+
+          data.displayOrder.questionIds.forEach((qId) => {
+            const entry = questionMap.get(qId);
+            if (entry) {
+              const { q, origIdx } = entry;
+              const optOrder =
+                data.displayOrder?.optionOrders?.[qId] ||
+                Array.from({ length: q.options.length }, (_, i) => i);
+              const reorderedOptions = optOrder.map((origIdxOpt) => q.options[origIdxOpt]);
+              reconstructed.push({
+                ...q,
+                options: reorderedOptions,
+                originalQuestionIndex: origIdx,
+                optionOriginalIndices: optOrder,
+              });
+            }
+          });
+
+          if (reconstructed.length === quiz.questions.length) {
+            currentQuestions = reconstructed;
+            setActiveQuestions(reconstructed);
+            activeQuestionsRef.current = reconstructed;
+          }
+        }
+
+        // If resuming with saved draft answers, restore them
+        if (data.isResumed && Array.isArray(data.draftAnswers) && data.draftAnswers.length > 0) {
+          const restoredAnswers: Record<number, number> = {};
+          const restoredReview: Record<number, boolean> = {};
+
+          data.draftAnswers.forEach((d) => {
+            let displayIdx = currentQuestions.findIndex((q) => q.questionId === d.questionId);
+            if (displayIdx === -1 && typeof d.questionIndex === 'number') {
+              displayIdx = d.questionIndex;
+            }
+            if (displayIdx >= 0 && displayIdx < currentQuestions.length) {
+              if (
+                typeof d.selectedOptionIndex === 'number' &&
+                d.selectedOptionIndex >= 0 &&
+                d.selectedOptionIndex <= 3
+              ) {
+                restoredAnswers[displayIdx] = d.selectedOptionIndex;
+              }
+              if (d.isMarkedForReview) {
+                restoredReview[displayIdx] = true;
+              }
+            }
+          });
+
+          setSelectedAnswers(restoredAnswers);
+          setMarkedForReview(restoredReview);
+          selectedAnswersRef.current = restoredAnswers;
+          markedForReviewRef.current = restoredReview;
+
+          const rev = typeof data.draftRevision === 'number' ? data.draftRevision : 0;
+          currentRevisionRef.current = rev;
+          latestSavedRevisionRef.current = rev;
+          hasUnsavedChangesRef.current = false;
+          setAutosaveStatus('saved');
+          if (data.lastSavedAt) {
+            setLastSavedAt(new Date(data.lastSavedAt));
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn('Failed to start/resume server mock test session:', err);
+        if (isMock) {
+          setAutosaveStatus(!navigator.onLine ? 'offline' : 'error');
+        }
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isMock, quiz._id, quiz.questions]);
+
+  // Execute progress autosave to backend
+  const performAutosave = useCallback(
+    async (
+      targetRevision: number,
+      answersToSave: Record<number, number>,
+      reviewToSave: Record<number, boolean>
+    ) => {
+      if (!isMock) return;
+      const attemptId = activeAttemptIdRef.current;
+      if (!attemptId) return;
+
+      if (!navigator.onLine) {
+        setAutosaveStatus('offline');
+        return;
+      }
+
+      setAutosaveStatus('saving');
+
+      const questionsList = activeQuestionsRef.current;
+      const drafts: {
+        questionIndex: number;
+        questionId: string;
+        selectedOptionIndex?: number | null;
+        isMarkedForReview?: boolean;
+      }[] = [];
+
+      questionsList.forEach((q, idx) => {
+        const selected = answersToSave[idx];
+        const marked = !!reviewToSave[idx];
+        if (selected !== undefined || marked) {
+          drafts.push({
+            questionIndex: idx,
+            questionId: q.questionId,
+            selectedOptionIndex: selected !== undefined ? selected : null,
+            isMarkedForReview: marked,
+          });
+        }
+      });
+
+      const displayOrderPayload: QuizDisplayOrder = {
+        questionIds: questionsList.map((q) => q.questionId),
+        optionOrders: questionsList.reduce((acc, q) => {
+          acc[q.questionId] = q.optionOriginalIndices;
+          return acc;
+        }, {} as Record<string, number[]>),
+      };
+
+      try {
+        const data = await aiApi.saveAttemptProgress(quiz._id, attemptId, {
+          draftAnswers: drafts,
+          revision: targetRevision,
+          timeSpentSeconds,
+          displayOrder: displayOrderPayload,
+        });
+
+        if (data) {
+          const savedRev = data.revision;
+          latestSavedRevisionRef.current = Math.max(latestSavedRevisionRef.current, savedRev);
+          if (targetRevision >= currentRevisionRef.current) {
+            hasUnsavedChangesRef.current = false;
+            setAutosaveStatus('saved');
+            if (data.lastSavedAt) {
+              setLastSavedAt(new Date(data.lastSavedAt));
+            }
+          }
+        }
+      } catch (err: unknown) {
+        console.warn('Mock test autosave failed:', err);
+        if (!navigator.onLine) {
+          setAutosaveStatus('offline');
+        } else {
+          setAutosaveStatus('error');
+        }
+
+        // Schedule auto-retry in 3 seconds if not already scheduled
+        if (!retryTimerRef.current && isMock && !isSubmittingRef.current) {
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = null;
+            if (hasUnsavedChangesRef.current && !isSubmittingRef.current) {
+              performAutosave(
+                currentRevisionRef.current,
+                selectedAnswersRef.current,
+                markedForReviewRef.current
+              );
+            }
+          }, 3000);
+        }
+      }
+    },
+    [isMock, quiz._id, timeSpentSeconds]
+  );
+
+  // Debounce autosave triggers
+  const scheduleAutosave = useCallback(
+    (nextAnswers: Record<number, number>, nextReview: Record<number, boolean>) => {
+      if (!isMock) return;
+
+      currentRevisionRef.current += 1;
+      const revision = currentRevisionRef.current;
+      hasUnsavedChangesRef.current = true;
+      setAutosaveStatus('saving');
+
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+      }
+
+      autosaveTimerRef.current = setTimeout(() => {
+        autosaveTimerRef.current = null;
+        performAutosave(revision, nextAnswers, nextReview);
+      }, 800);
+    },
+    [isMock, performAutosave]
+  );
+
+  // Manual retry handler
+  const handleManualRetrySave = useCallback(() => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    performAutosave(
+      currentRevisionRef.current,
+      selectedAnswersRef.current,
+      markedForReviewRef.current
+    );
+  }, [performAutosave]);
+
+  // Online / offline event listeners
+  useEffect(() => {
+    if (!isMock) return;
+
+    const handleOnline = () => {
+      if (hasUnsavedChangesRef.current) {
+        performAutosave(
+          currentRevisionRef.current,
+          selectedAnswersRef.current,
+          markedForReviewRef.current
+        );
+      } else {
+        setAutosaveStatus('saved');
+      }
+    };
+
+    const handleOffline = () => {
+      setAutosaveStatus('offline');
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+      }
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+      }
+    };
+  }, [isMock, performAutosave]);
 
   // Timer ticker
   useEffect(() => {
@@ -47,8 +422,8 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const totalQuestions = quiz.questions.length;
-  const currentQuestion = quiz.questions[currentIndex];
+  const totalQuestions = activeQuestions.length;
+  const currentQuestion = activeQuestions[currentIndex];
   const selectedOptionIndex = selectedAnswers[currentIndex];
   const isCurrentMarked = !!markedForReview[currentIndex];
 
@@ -56,75 +431,170 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete
   const unansweredCount = totalQuestions - answeredCount;
   const markedCount = Object.values(markedForReview).filter(Boolean).length;
 
-  const handleSelectOption = (optionIndex: number) => {
-    setSelectedAnswers((prev) => ({
-      ...prev,
-      [currentIndex]: optionIndex,
-    }));
-  };
+  const handleSelectOption = useCallback(
+    (optionIndex: number) => {
+      if (isSubmitting || showSubmitConfirm || showExitConfirm) return;
+      setSelectedAnswers((prev) => {
+        const next = {
+          ...prev,
+          [currentIndex]: optionIndex,
+        };
+        scheduleAutosave(next, markedForReviewRef.current);
+        return next;
+      });
+    },
+    [currentIndex, isSubmitting, showSubmitConfirm, showExitConfirm, scheduleAutosave]
+  );
 
-  const handleClearSelection = () => {
+  const handleClearSelection = useCallback(() => {
+    if (isSubmitting || showSubmitConfirm || showExitConfirm) return;
     setSelectedAnswers((prev) => {
       const next = { ...prev };
       delete next[currentIndex];
+      scheduleAutosave(next, markedForReviewRef.current);
       return next;
     });
-  };
+  }, [currentIndex, isSubmitting, showSubmitConfirm, showExitConfirm, scheduleAutosave]);
 
-  const handleToggleMarkForReview = () => {
-    setMarkedForReview((prev) => ({
-      ...prev,
-      [currentIndex]: !prev[currentIndex],
-    }));
-  };
+  const handleToggleMarkForReview = useCallback(() => {
+    if (isSubmitting || showSubmitConfirm || showExitConfirm) return;
+    setMarkedForReview((prev) => {
+      const next = {
+        ...prev,
+        [currentIndex]: !prev[currentIndex],
+      };
+      scheduleAutosave(selectedAnswersRef.current, next);
+      return next;
+    });
+  }, [currentIndex, isSubmitting, showSubmitConfirm, showExitConfirm, scheduleAutosave]);
 
-  const handlePrev = () => {
+  const handlePrev = useCallback(() => {
+    if (isSubmitting || showSubmitConfirm || showExitConfirm) return;
     if (currentIndex > 0) {
       setCurrentIndex(currentIndex - 1);
     }
-  };
+  }, [currentIndex, isSubmitting, showSubmitConfirm, showExitConfirm]);
 
-  const handleNext = () => {
+  const handleNext = useCallback(() => {
+    if (isSubmitting || showSubmitConfirm || showExitConfirm) return;
     if (currentIndex < totalQuestions - 1) {
       setCurrentIndex(currentIndex + 1);
     } else {
       setShowSubmitConfirm(true);
     }
-  };
+  }, [currentIndex, totalQuestions, isSubmitting, showSubmitConfirm, showExitConfirm]);
 
-  const handleSubmitQuiz = async () => {
-    try {
+  // Keyboard shortcut listener
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // 1. Prevent action if repeating or modifiers held (Ctrl, Alt, Meta, Shift)
+      if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+
+      // 2. Prevent action if modal is active or submitting
+      if (showSubmitConfirm || showExitConfirm || isSubmitting) return;
+
+      // 3. Prevent action if student is actively typing inside an input/textarea/editable
+      const target = e.target as HTMLElement | null;
+      if (target) {
+        const tagName = target.tagName.toLowerCase();
+        if (tagName === 'input' || tagName === 'textarea' || target.isContentEditable) {
+          return;
+        }
+      }
+
+      const key = e.key.toLowerCase();
+
+      // Options: A / 1 -> 0, B / 2 -> 1, C / 3 -> 2, D / 4 -> 3
+      if (key === 'a' || key === '1') {
+        e.preventDefault();
+        handleSelectOption(0);
+      } else if (key === 'b' || key === '2') {
+        e.preventDefault();
+        handleSelectOption(1);
+      } else if (key === 'c' || key === '3') {
+        e.preventDefault();
+        handleSelectOption(2);
+      } else if (key === 'd' || key === '4') {
+        e.preventDefault();
+        handleSelectOption(3);
+      } else if (e.key === 'ArrowLeft') {
+        // Arrow Left: Previous Question
+        e.preventDefault();
+        handlePrev();
+      } else if (e.key === 'ArrowRight') {
+        // Arrow Right: Next Question
+        e.preventDefault();
+        handleNext();
+      } else if (key === 'm') {
+        // M: Toggle Mark for Review
+        e.preventDefault();
+        handleToggleMarkForReview();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [
+    handleSelectOption,
+    handlePrev,
+    handleNext,
+    handleToggleMarkForReview,
+    showSubmitConfirm,
+    showExitConfirm,
+    isSubmitting,
+  ]);
+
+  const handleSubmitQuiz = useCallback(
+    async (reason: 'manual' | 'time_expired' = 'manual') => {
+      if (isSubmittingRef.current) return;
+      isSubmittingRef.current = true;
       setIsSubmitting(true);
       setSubmitError(null);
 
-      // Build answer submissions array
-      const answersPayload = Object.entries(selectedAnswers).map(([qIdxStr, optIdx]) => {
-        const qIdx = parseInt(qIdxStr);
-        return {
-          questionIndex: qIdx,
-          questionId: quiz.questions[qIdx]?.questionId,
-          selectedOptionIndex: optIdx,
-        };
-      });
+      // Cancel pending autosave timers on submit
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+      if (retryTimerRef.current) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
 
-      const result = await aiApi.submitQuizAttempt(quiz._id, {
-        answers: answersPayload,
-        timeSpentSeconds,
-      });
+      if (reason === 'time_expired') {
+        setIsAutoSubmitting(true);
+        setShowSubmitConfirm(false);
+      }
 
-      setShowSubmitConfirm(false);
-      onComplete(result);
-    } catch (err: unknown) {
-      console.error('Failed to submit quiz:', err);
-      const msg =
-        (err as any)?.response?.data?.error?.message ||
-        (err as any)?.message ||
-        'Failed to submit quiz attempt.';
-      setSubmitError(msg);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
+      try {
+        // Build canonical answer submissions array using mapSubmissionAnswers
+        const answersPayload = mapSubmissionAnswers(selectedAnswers, activeQuestions);
+
+        const result = await aiApi.submitQuizAttempt(quiz._id, {
+          submissionId,
+          answers: answersPayload,
+          timeSpentSeconds,
+          submissionReason: reason,
+        });
+
+        setShowSubmitConfirm(false);
+        onComplete(result);
+      } catch (err: unknown) {
+        console.error('Failed to submit quiz:', err);
+        const msg =
+          (err as any)?.response?.data?.error?.message ||
+          (err as any)?.message ||
+          'Failed to submit quiz attempt.';
+        setSubmitError(msg);
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+        setIsAutoSubmitting(false);
+      }
+    },
+    [quiz._id, submissionId, selectedAnswers, activeQuestions, timeSpentSeconds, onComplete]
+  );
 
   return (
     <div className="max-w-4xl mx-auto space-y-5 animate-fade-in pb-12">
@@ -133,7 +603,8 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete
         <div className="flex items-center space-x-3">
           <button
             onClick={() => setShowExitConfirm(true)}
-            className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors flex items-center space-x-1 text-xs font-semibold"
+            disabled={isSubmitting}
+            className="p-2 rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 disabled:opacity-40 transition-colors flex items-center space-x-1 text-xs font-semibold"
           >
             <ArrowLeft className="w-4 h-4" />
             <span className="hidden sm:inline">Exit Quiz</span>
@@ -150,25 +621,135 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete
               <span className="uppercase font-semibold tracking-wider text-slate-600">
                 {quiz.targetExam}
               </span>
+              {isMock && (
+                <>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 border border-purple-200/80 text-primaryPurple font-semibold text-[10px]">
+                    Mock Test ({quiz.durationMinutes || 30}m)
+                  </span>
+                </>
+              )}
+              {isRetake && (
+                <>
+                  <span>•</span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 border border-purple-200/80 text-primaryPurple font-semibold text-[10px]">
+                    <Shuffle className="w-3 h-3 text-primaryPurple" />
+                    <span>Retake (Shuffled)</span>
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
 
-        {/* Timer & Submit Trigger */}
+        {/* Timer, Autosave Status & Submit Trigger */}
         <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
-            <Clock className="w-3.5 h-3.5 text-primaryPurple animate-pulse" />
-            <span className="font-mono">{formatTime(timeSpentSeconds)}</span>
-          </div>
+          {/* Autosave Status Indicator for Mock Tests */}
+          {isMock && (
+            <div className="flex items-center text-xs">
+              {autosaveStatus === 'saving' && (
+                <span
+                  className="inline-flex items-center gap-1.5 text-slate-500 font-medium px-2.5 py-1 rounded-full bg-slate-100 text-[11px]"
+                  title="Saving answers to server..."
+                >
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-primaryPurple" />
+                  <span className="hidden sm:inline">Saving...</span>
+                </span>
+              )}
+              {autosaveStatus === 'saved' && (
+                <span
+                  className="inline-flex items-center gap-1.5 text-emerald-700 font-medium px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px]"
+                  title="All answers and progress saved"
+                >
+                  <Check className="w-3.5 h-3.5 text-emerald-600" />
+                  <span className="hidden sm:inline">Saved</span>
+                </span>
+              )}
+              {autosaveStatus === 'offline' && (
+                <span
+                  className="inline-flex items-center gap-1.5 text-amber-700 font-medium px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200/80 text-[11px]"
+                  title="Offline — answers preserved in memory"
+                >
+                  <CloudOff className="w-3.5 h-3.5 text-amber-600" />
+                  <span className="hidden sm:inline">Offline (Saved locally)</span>
+                  <span className="sm:hidden">Offline</span>
+                </span>
+              )}
+              {autosaveStatus === 'error' && (
+                <button
+                  onClick={handleManualRetrySave}
+                  className="inline-flex items-center gap-1.5 text-rose-700 font-medium px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200/80 hover:bg-rose-100 text-[11px] transition-colors"
+                  title="Autosave issue — click to retry saving"
+                >
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-600" />
+                  <span>Save failed (Retry)</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {isMock && examDeadline ? (
+            <ExamCountdownTimer
+              deadline={examDeadline}
+              onExpire={() => handleSubmitQuiz('time_expired')}
+              enabled={!isSubmitting}
+            />
+          ) : (
+            <div className="flex items-center space-x-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
+              <Clock className="w-3.5 h-3.5 text-primaryPurple animate-pulse" />
+              <span className="font-mono">{formatTime(timeSpentSeconds)}</span>
+            </div>
+          )}
           <button
             onClick={() => setShowSubmitConfirm(true)}
-            className="px-4 py-2 rounded-xl bg-primaryPurple text-white text-xs font-bold hover:bg-deepPurple shadow-sm transition-all flex items-center space-x-1.5"
+            disabled={isSubmitting}
+            className="px-4 py-2 rounded-xl bg-primaryPurple text-white text-xs font-bold hover:bg-deepPurple shadow-sm disabled:opacity-50 transition-all flex items-center space-x-1.5"
           >
-            <span>Finish & Submit</span>
+            <span>{isSubmitting ? 'Submitting...' : 'Finish & Submit'}</span>
             <Send className="w-3.5 h-3.5" />
           </button>
         </div>
       </div>
+
+      {/* Network autosave error banner */}
+      {isMock && autosaveStatus === 'error' && (
+        <div className="bg-rose-50 border border-rose-200/90 rounded-2xl p-3 px-4 flex items-center justify-between text-xs text-rose-800 shadow-sm animate-fade-in">
+          <div className="flex items-center space-x-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>
+              Autosave couldn&apos;t reach the server. Your answers remain safe in this tab.
+            </span>
+          </div>
+          <button
+            onClick={handleManualRetrySave}
+            className="px-3 py-1 bg-rose-600 text-white font-medium rounded-lg hover:bg-rose-700 transition-colors shrink-0 ml-3"
+          >
+            Retry Sync
+          </button>
+        </div>
+      )}
+
+      {/* Auto-submission alert banner if time expired */}
+      {isAutoSubmitting && (
+        <div className="p-3 sm:p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 flex items-center gap-3 animate-fade-in text-xs sm:text-sm font-semibold">
+          <Loader2 className="w-4 h-4 animate-spin text-amber-600 shrink-0" />
+          <span>Exam time has expired! Submitting your answers automatically...</span>
+        </div>
+      )}
+
+      {/* Submission error with retry option */}
+      {submitError && (
+        <div className="p-3 sm:p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-3 animate-fade-in">
+          <span>Submission error: {submitError}</span>
+          <button
+            type="button"
+            onClick={() => handleSubmitQuiz(isAutoSubmitting ? 'time_expired' : 'manual')}
+            className="px-3 py-1 rounded-lg bg-red-600 text-white font-semibold text-xs hover:bg-red-700 transition-colors"
+          >
+            Retry Submission
+          </button>
+        </div>
+      )}
 
       {/* Progress Bar */}
       <div className="w-full bg-slate-200 h-1.5 rounded-full overflow-hidden">
@@ -200,7 +781,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete
 
         {/* Bubbles Grid */}
         <div className="flex flex-wrap gap-2 pt-1">
-          {quiz.questions.map((_, idx) => {
+          {activeQuestions.map((_, idx) => {
             const isCurrent = idx === currentIndex;
             const isAnswered = selectedAnswers[idx] !== undefined;
             const isMarked = !!markedForReview[idx];
@@ -320,9 +901,39 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete
               <span>Previous</span>
             </button>
 
-            <span className="text-xs text-slate-400 font-medium hidden sm:inline">
-              Source grounded in PDF (Page {currentQuestion.sourcePageNumber})
-            </span>
+            {/* Clickable Source Citation Badge */}
+            {typeof currentQuestion.sourcePageNumber === 'number' && currentQuestion.sourcePageNumber > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (onNavigateToPage) {
+                    onNavigateToPage(currentQuestion.sourcePageNumber);
+                  }
+                }}
+                disabled={!onNavigateToPage}
+                title={
+                  onNavigateToPage
+                    ? `Jump to Page ${currentQuestion.sourcePageNumber} in PDF Reader`
+                    : `Grounded in source PDF (Page ${currentQuestion.sourcePageNumber})`
+                }
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all ${
+                  onNavigateToPage
+                    ? 'bg-purple-50 hover:bg-purple-100 text-primaryPurple border border-purple-200/80 shadow-2xs hover:shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-primaryPurple/40'
+                    : 'bg-slate-50 text-slate-500 border border-slate-200/80 cursor-default'
+                }`}
+                aria-label={`Source citation: PDF Page ${currentQuestion.sourcePageNumber}`}
+              >
+                <BookOpen className="w-3.5 h-3.5 text-primaryPurple shrink-0" />
+                <span>PDF Page {currentQuestion.sourcePageNumber}</span>
+                {onNavigateToPage && (
+                  <ExternalLink className="w-2.5 h-2.5 opacity-60 ml-0.5" />
+                )}
+              </button>
+            ) : (
+              <span className="text-xs text-slate-400 font-medium hidden sm:inline">
+                General Concept Assessment
+              </span>
+            )}
 
             <button
               onClick={handleNext}
@@ -331,6 +942,36 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete
               <span>{currentIndex === totalQuestions - 1 ? 'Review & Submit' : 'Next Question'}</span>
               <ChevronRight className="w-4 h-4" />
             </button>
+          </div>
+
+          {/* Unobtrusive Keyboard Shortcuts Helper Bar */}
+          <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+            <div className="flex items-center gap-1.5 font-medium text-slate-500">
+              <Keyboard className="w-3.5 h-3.5 text-primaryPurple shrink-0" />
+              <span>Keyboard Shortcuts:</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px] font-bold">A</kbd>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px] font-bold">B</kbd>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px] font-bold">C</kbd>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px] font-bold">D</kbd>
+                <span>or</span>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px] font-bold">1–4</kbd>
+                <span>Select</span>
+              </span>
+              <span className="text-slate-300">•</span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px] font-bold">←</kbd>
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px] font-bold">→</kbd>
+                <span>Navigate</span>
+              </span>
+              <span className="text-slate-300">•</span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px] font-bold">M</kbd>
+                <span>Review Flag</span>
+              </span>
+            </div>
           </div>
         </div>
       )}
@@ -402,7 +1043,7 @@ export const QuizPlayer: React.FC<QuizPlayerProps> = ({ quiz, onExit, onComplete
               </button>
               <button
                 type="button"
-                onClick={handleSubmitQuiz}
+                onClick={() => handleSubmitQuiz('manual')}
                 disabled={isSubmitting}
                 className="flex-1 py-2.5 rounded-xl bg-primaryPurple text-white text-xs font-bold hover:bg-deepPurple shadow-sm disabled:opacity-50 transition-all flex items-center justify-center space-x-1.5"
               >

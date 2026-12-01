@@ -1,167 +1,178 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
-import { Sparkles, Heart, Languages } from 'lucide-react';
-import { useLanguage } from '../../context/LanguageContext';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { BrandMark } from './Navbar';
 
 export const Footer: React.FC = () => {
-  const { t } = useLanguage();
+  const location = useLocation();
+  const navigate = useNavigate();
 
   const scrollTo = (id: string) => {
-    const el = document.getElementById(id);
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth' });
+    if (location.pathname !== '/') {
+      navigate('/');
+      setTimeout(() => {
+        const el = document.getElementById(id);
+        if (el) el.scrollIntoView({ behavior: 'smooth' });
+      }, 120);
+    } else {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
     }
   };
 
   return (
-    <footer className="bg-white border-t border-surface-border pt-16 pb-12 text-slate-600">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
-        {/* Main Footer Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-10 pb-12 border-b border-surface-border">
-          
-          {/* Brand Info (Col 1-2) */}
-          <div className="lg:col-span-2 space-y-4">
-            <Link 
-              to="/" 
-              className="flex items-center space-x-3 group"
+    <footer className="bg-white border-t border-slate-200 text-slate-600">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-10">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 pb-12 border-b border-slate-200">
+          {/* Brand Column */}
+          <div className="lg:col-span-4 space-y-4">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-3 focus:outline-none"
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
             >
-              <div className="h-10 w-10 rounded-xl bg-gradient-to-tr from-deepPurple via-primaryPurple to-brand-500 flex items-center justify-center text-white shadow-soft">
-                <Sparkles className="h-5 w-5 text-brand-200" />
-              </div>
-              <span className="text-xl font-black text-darkText tracking-tight">
+              <BrandMark className="w-9 h-9" />
+              <span className="text-xl font-extrabold tracking-tight text-slate-900">
                 AI StudyMate
               </span>
             </Link>
-
-            <p className="text-xs sm:text-sm text-slate-500 leading-relaxed max-w-sm">
-              {t.footer.aboutText}
+            <p className="text-sm text-slate-600 leading-relaxed max-w-sm">
+              Learn Smarter. Practice Better. Achieve More. An AI-powered study companion built for
+              Indian competitive examination aspirants.
             </p>
-
-            <div className="pt-1 flex items-center gap-2 text-xs font-semibold text-primaryPurple">
-              <Languages className="w-4 h-4" />
-              <span>{t.footer.kannadaTag}</span>
-            </div>
-
-            <div className="pt-2 text-xs text-slate-400">
-              <p>{t.footer.contact}</p>
-            </div>
+            <p className="text-sm font-medium text-slate-500">
+              Support: contact@aistudymate.internal
+            </p>
           </div>
 
-          {/* Target Exams (Col 3) */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-darkText">
-              {t.footer.examsHeader}
+          {/* Product Links */}
+          <div className="lg:col-span-2 space-y-3.5">
+            <h4 className="text-sm font-bold uppercase tracking-wider text-slate-900">
+              Product
             </h4>
-            <ul className="space-y-2 text-xs font-medium">
+            <ul className="space-y-2.5 text-sm font-medium">
               <li>
-                <Link to="/exams/ssc" className="hover:text-primaryPurple transition-colors">
-                  SSC CGL, CHSL, MTS
-                </Link>
-              </li>
-              <li>
-                <Link to="/exams/railway" className="hover:text-primaryPurple transition-colors">
-                  Railway RRB NTPC & Group D
-                </Link>
-              </li>
-              <li>
-                <Link to="/exams/police" className="hover:text-primaryPurple transition-colors">
-                  Police PSI & Constable
-                </Link>
-              </li>
-              <li>
-                <Link to="/exams/state-gov" className="hover:text-primaryPurple transition-colors">
-                  KPSC KAS, FDA, SDA
-                </Link>
-              </li>
-              <li>
-                <Link to="/exams/defence" className="hover:text-primaryPurple transition-colors">
-                  Defence NDA & CDS
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          {/* Platform Features (Col 4) */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-darkText">
-              {t.footer.featuresHeader}
-            </h4>
-            <ul className="space-y-2 text-xs font-medium">
-              <li>
-                <button onClick={() => scrollTo('features')} className="hover:text-primaryPurple transition-colors text-left">
-                  AI Quiz Generation
+                <button
+                  type="button"
+                  onClick={() => scrollTo('features')}
+                  className="hover:text-brand-700 transition-colors"
+                >
+                  Features
                 </button>
               </li>
               <li>
-                <button onClick={() => scrollTo('features')} className="hover:text-primaryPurple transition-colors text-left">
-                  PDF Text Extraction
+                <button
+                  type="button"
+                  onClick={() => scrollTo('how-it-works')}
+                  className="hover:text-brand-700 transition-colors"
+                >
+                  How It Works
                 </button>
               </li>
               <li>
-                <button onClick={() => scrollTo('how-it-works')} className="hover:text-primaryPurple transition-colors text-left">
-                  Timed Quiz Player
+                <button
+                  type="button"
+                  onClick={() => scrollTo('pricing')}
+                  className="hover:text-brand-700 transition-colors"
+                >
+                  Beta Pricing
                 </button>
               </li>
               <li>
-                <button onClick={() => scrollTo('features')} className="hover:text-primaryPurple transition-colors text-left">
-                  Weak Area Analytics
-                </button>
-              </li>
-              <li>
-                <button onClick={() => scrollTo('features')} className="hover:text-primaryPurple transition-colors text-left">
-                  Bilingual Support (ಕನ್ನಡ)
+                <button
+                  type="button"
+                  onClick={() => scrollTo('faq')}
+                  className="hover:text-brand-700 transition-colors"
+                >
+                  FAQ
                 </button>
               </li>
             </ul>
           </div>
 
-          {/* Quick Links & Legal (Col 5) */}
-          <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-darkText">
-              {t.footer.resourcesHeader}
+          {/* Exam Categories */}
+          <div className="lg:col-span-3 space-y-3.5">
+            <h4 className="text-sm font-bold uppercase tracking-wider text-slate-900">
+              Exam Categories
             </h4>
-            <ul className="space-y-2 text-xs font-medium">
+            <ul className="space-y-2.5 text-sm font-medium">
               <li>
-                <button onClick={() => scrollTo('pricing')} className="hover:text-primaryPurple transition-colors text-left">
-                  Free Beta Plan
-                </button>
-              </li>
-              <li>
-                <button onClick={() => scrollTo('faq')} className="hover:text-primaryPurple transition-colors text-left">
-                  FAQ & Guide
-                </button>
-              </li>
-              <li>
-                <Link to="/login" className="hover:text-primaryPurple transition-colors">
-                  Student Sign In
+                <Link to="/exams/ssc" className="hover:text-brand-700 transition-colors">
+                  SSC Exams
                 </Link>
               </li>
               <li>
-                <Link to="/register" className="hover:text-primaryPurple transition-colors">
+                <Link to="/exams/railway" className="hover:text-brand-700 transition-colors">
+                  Railway Exams
+                </Link>
+              </li>
+              <li>
+                <Link to="/exams/more" className="hover:text-brand-700 transition-colors">
+                  Banking Exams
+                </Link>
+              </li>
+              <li>
+                <Link to="/exams/defence" className="hover:text-brand-700 transition-colors">
+                  Defence Exams
+                </Link>
+              </li>
+              <li>
+                <Link to="/exams/police" className="hover:text-brand-700 transition-colors">
+                  Police Examinations
+                </Link>
+              </li>
+              <li>
+                <Link to="/exams/state-gov" className="hover:text-brand-700 transition-colors">
+                  State Government &amp; Civil Services
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          {/* Account & Legal */}
+          <div className="lg:col-span-3 space-y-3.5">
+            <h4 className="text-sm font-bold uppercase tracking-wider text-slate-900">
+              Account &amp; Legal
+            </h4>
+            <ul className="space-y-2.5 text-sm font-medium">
+              <li>
+                <Link to="/register" className="hover:text-brand-700 transition-colors">
                   Create Free Account
                 </Link>
               </li>
+              <li>
+                <Link to="/login" className="hover:text-brand-700 transition-colors">
+                  Student Login
+                </Link>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => scrollTo('faq')}
+                  className="hover:text-brand-700 transition-colors"
+                >
+                  Privacy Policy
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  onClick={() => scrollTo('pricing')}
+                  className="hover:text-brand-700 transition-colors"
+                >
+                  Terms of Service
+                </button>
+              </li>
             </ul>
           </div>
-
         </div>
 
-        {/* Bottom Bar */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-          <p>
-            &copy; {new Date().getFullYear()} AI StudyMate. {t.footer.rights}
+        {/* Bottom Copyright */}
+        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-slate-500">
+          <p>&copy; {new Date().getFullYear()} AI StudyMate. All rights reserved.</p>
+          <p className="font-semibold text-slate-700">
+            Learn Smarter. Practice Better. Achieve More.
           </p>
-          <div className="flex items-center space-x-6">
-            <span className="hover:text-primaryPurple cursor-pointer">{t.footer.privacy}</span>
-            <span className="hover:text-primaryPurple cursor-pointer">{t.footer.terms}</span>
-            <span className="inline-flex items-center gap-1 text-slate-400">
-              Made with <Heart className="w-3 h-3 text-rose-500 fill-current inline" /> for Indian Aspirants
-            </span>
-          </div>
         </div>
-
       </div>
     </footer>
   );

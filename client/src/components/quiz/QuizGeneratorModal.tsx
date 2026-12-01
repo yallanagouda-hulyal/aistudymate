@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Sparkles,
   X,
   AlertCircle,
   RefreshCw,
+  Loader2,
 } from 'lucide-react';
 import { aiApi, AIJobTimeoutError } from '../../services/aiApi';
 import { documentApi } from '../../services/documentApi';
@@ -17,6 +18,10 @@ interface QuizGeneratorModalProps {
   preselectedDocumentId?: string;
   onQuizGenerated: (quiz: QuizItem) => void;
 }
+
+// 5-minute polling window (300,000 ms) matching the backend 150s Gemini timeout
+export const QUIZ_POLL_TIMEOUT_MS = 300000;
+export const QUIZ_POLL_INTERVAL_MS = 1800;
 
 export const QuizGeneratorModal: React.FC<QuizGeneratorModalProps> = ({
   isOpen,
@@ -39,19 +44,36 @@ export const QuizGeneratorModal: React.FC<QuizGeneratorModalProps> = ({
   const [endPage, setEndPage] = useState<number>(1);
   const [customFocus, setCustomFocus] = useState<string>('');
 
-  // Generation state
+  // Generation & Polling State
   const [isGenerating, setIsGenerating] = useState<boolean>(false);
   const [activeJob, setActiveJob] = useState<AIJob | null>(null);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [isCheckingStatus, setIsCheckingStatus] = useState<boolean>(false);
   const [statusStep, setStatusStep] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
 
-  // Load documents when modal opens
+  // Safety refs for cleanup and race prevention
+  const isMountedRef = useRef<boolean>(true);
+  const activePollSessionRef = useRef<number>(0);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      // Invalidate current poll session on unmount
+      activePollSessionRef.current += 1;
+    };
+  }, []);
+
+  // Load documents when modal opens; preserve activeJobId if modal reopens during processing
   useEffect(() => {
     if (isOpen) {
       loadDocuments();
       setError(null);
-      setIsGenerating(false);
-      setActiveJob(null);
+      if (!activeJobId) {
+        setIsGenerating(false);
+        setActiveJob(null);
+      }
     }
   }, [isOpen, preselectedDocumentId]);
 
@@ -59,6 +81,7 @@ export const QuizGeneratorModal: React.FC<QuizGeneratorModalProps> = ({
     try {
       setLoadingDocs(true);
       const docs = await documentApi.listDocuments();
+      if (!isMountedRef.current) return;
       setDocuments(docs);
 
       const targetId = preselectedDocumentId || (docs.length > 0 ? docs[0]._id : '');
@@ -72,7 +95,9 @@ export const QuizGeneratorModal: React.FC<QuizGeneratorModalProps> = ({
     } catch (err) {
       console.error('Failed to load documents for quiz modal:', err);
     } finally {
-      setLoadingDocs(false);
+      if (isMountedRef.current) {
+        setLoadingDocs(false);
+      }
     }
   };
 
@@ -86,6 +111,114 @@ export const QuizGeneratorModal: React.FC<QuizGeneratorModalProps> = ({
   };
 
   const selectedDocument = documents.find((d) => d._id === selectedDocId);
+
+  // Reusable polling function with session token protection against duplicate loops & stale writes
+  const pollJob = async (jobId: string, timeoutMs: number = QUIZ_POLL_TIMEOUT_MS) => {
+    const sessionId = ++activePollSessionRef.current;
+
+    setActiveJobId(jobId);
+    setIsGenerating(true);
+    setError(null);
+    setStatusStep('Reading document text & extracting concept chunks...');
+
+    try {
+      const completedJob = await aiApi.pollJobUntilDone(
+        jobId,
+        (updatedJob) => {
+          if (!isMountedRef.current || activePollSessionRef.current !== sessionId) return;
+          setActiveJob(updatedJob);
+          if (updatedJob.progressPercentage < 40) {
+            setStatusStep('Analyzing syllabus topics & key definitions...');
+          } else if (updatedJob.progressPercentage < 80) {
+            setStatusStep('Generating 4-option MCQs with explanations...');
+          } else {
+            setStatusStep('Validating source page references & scoring keys...');
+          }
+        },
+        QUIZ_POLL_INTERVAL_MS,
+        timeoutMs
+      );
+
+      if (!isMountedRef.current || activePollSessionRef.current !== sessionId) return;
+
+      if (completedJob.status === 'completed' && completedJob.resultId) {
+        setStatusStep('Quiz generated successfully! Loading questions...');
+        const { quiz } = await aiApi.getQuiz(completedJob.resultId);
+        if (!isMountedRef.current) return;
+        setActiveJobId(null);
+        setActiveJob(null);
+        onQuizGenerated(quiz);
+        onClose();
+        return;
+      } else if (completedJob.status === 'failed') {
+        setError(completedJob.errorMessage || 'AI quiz generation failed. Please try again.');
+        setActiveJobId(null);
+      }
+    } catch (err: unknown) {
+      if (!isMountedRef.current || activePollSessionRef.current !== sessionId) return;
+      console.error('Quiz polling error:', err);
+
+      const isTimeout =
+        err instanceof AIJobTimeoutError ||
+        (err as any)?.name === 'AIJobTimeoutError' ||
+        (err as any)?.message?.includes('timed out') ||
+        (err as any)?.message?.includes('still processing');
+
+      if (isTimeout) {
+        // Auto-recovery attempt: check if the job actually completed just as timeout fired
+        try {
+          const latestJob = await aiApi.getJobStatus(jobId);
+          if (!isMountedRef.current || activePollSessionRef.current !== sessionId) return;
+
+          if (latestJob.status === 'completed' && latestJob.resultId) {
+            const { quiz } = await aiApi.getQuiz(latestJob.resultId);
+            if (!isMountedRef.current) return;
+            setActiveJobId(null);
+            setActiveJob(null);
+            onQuizGenerated(quiz);
+            onClose();
+            return;
+          } else if (latestJob.status === 'completed') {
+            const list = await aiApi.listQuizzes(selectedDocId);
+            if (list.length > 0) {
+              const { quiz } = await aiApi.getQuiz(list[0]._id);
+              if (!isMountedRef.current) return;
+              setActiveJobId(null);
+              setActiveJob(null);
+              onQuizGenerated(quiz);
+              onClose();
+              return;
+            }
+          } else if (latestJob.status === 'failed') {
+            setError(latestJob.errorMessage || 'AI quiz generation failed.');
+            setActiveJobId(null);
+            return;
+          } else {
+            setActiveJob(latestJob);
+          }
+        } catch (recoveryErr) {
+          console.warn('Timeout recovery check error:', recoveryErr);
+        }
+
+        // Preserve activeJobId in state so the user can Continue Waiting or Check Status
+        setActiveJobId(jobId);
+        setError(
+          'Quiz generation is taking longer than 5 minutes for this multi-page document, but is still actively processing in the background.'
+        );
+      } else {
+        const msg =
+          (err as any)?.response?.data?.error?.message ||
+          (err as any)?.message ||
+          'Failed to generate quiz.';
+        setError(msg);
+        setActiveJobId(null);
+      }
+    } finally {
+      if (isMountedRef.current && activePollSessionRef.current === sessionId) {
+        setIsGenerating(false);
+      }
+    }
+  };
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,6 +245,7 @@ export const QuizGeneratorModal: React.FC<QuizGeneratorModalProps> = ({
     try {
       setIsGenerating(true);
       setError(null);
+      setActiveJobId(null);
       setStatusStep('Queueing AI Quiz Generation Job...');
 
       const job = await aiApi.generateQuiz({
@@ -123,44 +257,77 @@ export const QuizGeneratorModal: React.FC<QuizGeneratorModalProps> = ({
         customFocus: customFocus.trim() || undefined,
       });
 
+      if (!isMountedRef.current) return;
       setActiveJob(job);
-      setStatusStep('Reading document text & extracting concept chunks...');
+      await pollJob(job._id, QUIZ_POLL_TIMEOUT_MS);
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      console.error('Quiz generation error:', err);
+      const msg =
+        (err as any)?.response?.data?.error?.message ||
+        (err as any)?.message ||
+        'Failed to queue quiz generation job.';
+      setError(msg);
+      setIsGenerating(false);
+      setActiveJobId(null);
+    }
+  };
 
-      // Poll until completion
-      const completedJob = await aiApi.pollJobUntilDone(
-        job._id,
-        (updatedJob) => {
-          setActiveJob(updatedJob);
-          if (updatedJob.progressPercentage < 40) {
-            setStatusStep('Analyzing syllabus topics & key definitions...');
-          } else if (updatedJob.progressPercentage < 80) {
-            setStatusStep('Generating 4-option MCQs with explanations...');
-          } else {
-            setStatusStep('Validating source page references & scoring keys...');
-          }
-        },
-        1800,
-        180000
-      );
+  // Continue Waiting action resumes polling with the preserved activeJobId
+  const handleContinueWaiting = () => {
+    if (!activeJobId || isGenerating || isCheckingStatus) return;
+    pollJob(activeJobId, QUIZ_POLL_TIMEOUT_MS);
+  };
 
-      if (completedJob.status === 'completed' && completedJob.resultId) {
-        setStatusStep('Quiz generated successfully! Loading questions...');
-        const { quiz } = await aiApi.getQuiz(completedJob.resultId);
+  // Check Status action queries actual backend job status and recovers completed quiz
+  const handleCheckStatus = async () => {
+    if (!activeJobId || isCheckingStatus) return;
+    try {
+      setIsCheckingStatus(true);
+      setError(null);
+      const latestJob = await aiApi.getJobStatus(activeJobId);
+      if (!isMountedRef.current) return;
+
+      setActiveJob(latestJob);
+
+      if (latestJob.status === 'completed' && latestJob.resultId) {
+        const { quiz } = await aiApi.getQuiz(latestJob.resultId);
+        if (!isMountedRef.current) return;
+        setActiveJobId(null);
+        setActiveJob(null);
         onQuizGenerated(quiz);
         onClose();
-      } else if (completedJob.status === 'failed') {
-        setError(completedJob.errorMessage || 'AI quiz generation failed. Please try again.');
+      } else if (latestJob.status === 'completed') {
+        const list = await aiApi.listQuizzes(selectedDocId);
+        if (!isMountedRef.current) return;
+        if (list.length > 0) {
+          const { quiz } = await aiApi.getQuiz(list[0]._id);
+          if (!isMountedRef.current) return;
+          setActiveJobId(null);
+          setActiveJob(null);
+          onQuizGenerated(quiz);
+          onClose();
+        } else {
+          setError('Job completed, but quiz record was not found. Please refresh your library.');
+        }
+      } else if (latestJob.status === 'failed') {
+        setError(latestJob.errorMessage || 'AI quiz generation failed.');
+        setActiveJobId(null);
+      } else {
+        // Still pending or processing
+        setError(
+          `Job is currently ${latestJob.status} (${latestJob.progressPercentage || 0}%). It is still actively processing in the background.`
+        );
       }
     } catch (err: unknown) {
-      console.error('Quiz generation error:', err);
-      if (err instanceof AIJobTimeoutError) {
-        setError('Quiz generation is taking longer than usual in the background. Check back shortly.');
-      } else {
-        const msg = (err as any)?.response?.data?.error?.message || (err as any)?.message || 'Failed to generate quiz.';
-        setError(msg);
-      }
+      if (!isMountedRef.current) return;
+      console.error('Failed to check quiz job status:', err);
+      const msg = (err as any)?.message || 'Unable to check job status. Please try again.';
+      setError(msg);
     } finally {
-      setIsGenerating(false);
+      if (isMountedRef.current) {
+        setIsCheckingStatus(false);
+      }
     }
   };
 
@@ -194,10 +361,52 @@ export const QuizGeneratorModal: React.FC<QuizGeneratorModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto space-y-5">
-          {error && (
+          {error && !activeJobId && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-start space-x-2.5 text-rose-700 text-xs">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {/* Active Job Waiting Window Expired: Continue Waiting & Check Status Actions */}
+          {activeJobId && !isGenerating && (
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl space-y-3">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="text-xs text-amber-900 leading-relaxed flex-1">
+                  <p className="font-bold text-sm">Quiz Generation Still Processing in Background</p>
+                  <p className="text-amber-700 text-xs mt-1">
+                    Multi-page documents and comprehensive question sets take up to 5 minutes to ground and sanitize. Your job ({activeJobId.slice(-6)}) is active and continuing in the background.
+                  </p>
+                  {error && <p className="text-amber-800 text-xs font-medium mt-1">{error}</p>}
+                </div>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isCheckingStatus || isGenerating}
+                  onClick={handleContinueWaiting}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-primaryPurple hover:bg-deepPurple text-white text-xs font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-50 shadow-sm"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Continue Waiting</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isCheckingStatus || isGenerating}
+                  onClick={handleCheckStatus}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-amber-100/60 border border-amber-300 text-amber-900 text-xs font-bold rounded-xl transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isCheckingStatus ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Checking Status...</span>
+                    </>
+                  ) : (
+                    <span>Check Status</span>
+                  )}
+                </button>
+              </div>
             </div>
           )}
 

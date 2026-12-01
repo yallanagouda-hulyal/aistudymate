@@ -8,6 +8,10 @@ import {
   BookOpen,
   Check,
   X,
+  ExternalLink,
+  Award,
+  MinusCircle,
+  CheckCircle2,
 } from 'lucide-react';
 import { QuizItem, QuizAttemptItem, QuizQuestionItem } from '../../types/ai';
 
@@ -18,6 +22,7 @@ interface QuizResultsProps {
   onRetake: () => void;
   onGenerateAnother: () => void;
   onBackToList: () => void;
+  onNavigateToPage?: (pageNumber: number) => void;
 }
 
 type FilterOption = 'all' | 'incorrect' | 'correct' | 'unanswered';
@@ -29,8 +34,11 @@ export const QuizResults: React.FC<QuizResultsProps> = ({
   onRetake,
   onGenerateAnother,
   onBackToList,
+  onNavigateToPage,
 }) => {
   const [activeFilter, setActiveFilter] = useState<FilterOption>('all');
+  const isMockTest = quiz.testType === 'mock_test';
+  const hasCutoff = typeof quiz.cutoffScore === 'number' && quiz.cutoffScore >= 0;
 
   const formatTime = (secs: number) => {
     const m = Math.floor(secs / 60);
@@ -45,7 +53,21 @@ export const QuizResults: React.FC<QuizResultsProps> = ({
     bgColor: 'bg-rose-50 border-rose-200 text-rose-800',
   };
 
-  if (score >= 80) {
+  if (isMockTest && hasCutoff) {
+    if (attempt.isQualifiedCutoff) {
+      gradeBadge = {
+        title: 'Qualified Exam Cutoff',
+        color: 'from-emerald-500 to-teal-500',
+        bgColor: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+      };
+    } else {
+      gradeBadge = {
+        title: 'Did Not Meet Cutoff Score',
+        color: 'from-rose-500 to-amber-500',
+        bgColor: 'bg-rose-50 border-rose-200 text-rose-800',
+      };
+    }
+  } else if (score >= 80) {
     gradeBadge = {
       title: 'Outstanding Performance!',
       color: 'from-emerald-500 to-teal-500',
@@ -86,7 +108,7 @@ export const QuizResults: React.FC<QuizResultsProps> = ({
           className="text-xs font-semibold text-slate-500 hover:text-darkText flex items-center space-x-1.5 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to All Quizzes</span>
+          <span>{isMockTest ? 'Back to All Mock Tests' : 'Back to All Quizzes'}</span>
         </button>
 
         <div className="flex items-center space-x-2">
@@ -95,14 +117,14 @@ export const QuizResults: React.FC<QuizResultsProps> = ({
             className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 shadow-soft-sm flex items-center space-x-1.5 transition-all"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Retake Quiz</span>
+            <span>{isMockTest ? 'Retake Test' : 'Retake Quiz'}</span>
           </button>
           <button
             onClick={onGenerateAnother}
             className="px-3.5 py-1.5 rounded-xl bg-primaryPurple text-white text-xs font-bold hover:bg-deepPurple shadow-sm flex items-center space-x-1.5 transition-all"
           >
             <Sparkles className="w-3.5 h-3.5" />
-            <span>Generate New Quiz</span>
+            <span>{isMockTest ? 'New Mock Test' : 'Generate New Quiz'}</span>
           </button>
         </div>
       </div>
@@ -110,81 +132,214 @@ export const QuizResults: React.FC<QuizResultsProps> = ({
       {/* Hero Scorecard */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-6 sm:p-8 shadow-sm relative overflow-hidden">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-6">
-          <div className="space-y-2 text-center sm:text-left">
-            <span
-              className={`inline-block px-3 py-1 rounded-full text-xs font-bold border ${gradeBadge.bgColor}`}
-            >
-              {gradeBadge.title}
-            </span>
+          <div className="space-y-2.5 text-center sm:text-left">
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+              <span
+                className={`inline-block px-3 py-1 rounded-full text-xs font-bold border ${gradeBadge.bgColor}`}
+              >
+                {gradeBadge.title}
+              </span>
+              {isMockTest && (
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-purple-50 text-primaryPurple border border-purple-200">
+                  Competitive Mock Test
+                </span>
+              )}
+              {attempt.submissionReason === 'time_expired' ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                  <Clock className="w-3 h-3 text-amber-600" />
+                  <span>Time Expired</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                  <CheckCircle2 className="w-3 h-3 text-slate-600" />
+                  <span>Submitted Manually</span>
+                </span>
+              )}
+            </div>
+
             <h1 className="text-xl sm:text-2xl font-bold text-darkText">{quiz.title}</h1>
-            <p className="text-xs text-slate-500">
-              Exam Target: <span className="uppercase font-bold text-slate-700">{quiz.targetExam}</span> •{' '}
-              Difficulty: <span className="capitalize font-semibold text-slate-700">{quiz.difficulty}</span>
-            </p>
+
+            <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-3 gap-y-1 text-xs text-slate-500">
+              <p>
+                Target Exam: <span className="uppercase font-bold text-slate-700">{quiz.targetExam}</span>
+              </p>
+              <span>•</span>
+              <p>
+                Difficulty: <span className="capitalize font-semibold text-slate-700">{quiz.difficulty}</span>
+              </p>
+              {isMockTest && (
+                <>
+                  <span>•</span>
+                  <p>
+                    Marking Scheme:{' '}
+                    <span className="font-semibold text-slate-700">
+                      +{quiz.marksPerCorrect ?? 1} / -{quiz.negativeMarksPerIncorrect ?? 0}
+                    </span>
+                  </p>
+                  {hasCutoff && (
+                    <>
+                      <span>•</span>
+                      <p>
+                        Cutoff:{' '}
+                        <span className="font-semibold text-slate-700">
+                          {Number(quiz.cutoffScore).toFixed(2)} marks
+                        </span>
+                      </p>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
           </div>
 
           {/* Circular / Badge Score */}
-          <div className="w-32 h-32 rounded-3xl bg-gradient-to-br from-lavender via-purple-50 to-white border-2 border-primaryPurple/30 flex flex-col items-center justify-center p-3 text-center shadow-inner shrink-0">
-            <span className="text-3xl font-extrabold text-primaryPurple">{score}%</span>
-            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-0.5">
-              Final Score
-            </span>
-            <span className="text-[11px] font-semibold text-slate-600">
-              {attempt.correctAnswers} / {attempt.totalQuestions} Marks
-            </span>
+          <div className="w-36 h-36 rounded-3xl bg-gradient-to-br from-lavender via-purple-50 to-white border-2 border-primaryPurple/30 flex flex-col items-center justify-center p-3 text-center shadow-inner shrink-0">
+            {isMockTest ? (
+              <>
+                <span className="text-2xl sm:text-3xl font-extrabold text-primaryPurple">
+                  {Number(attempt.netScore ?? 0).toFixed(2)}
+                </span>
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-0.5">
+                  Net Score
+                </span>
+                <span className="text-[11px] font-semibold text-slate-600 mt-0.5">
+                  / {Number(attempt.totalMarks ?? 0).toFixed(2)} ({score.toFixed(1)}%)
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-3xl font-extrabold text-primaryPurple">{score}%</span>
+                <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mt-0.5">
+                  Final Score
+                </span>
+                <span className="text-[11px] font-semibold text-slate-600">
+                  {attempt.correctAnswers} / {attempt.totalQuestions} Marks
+                </span>
+              </>
+            )}
           </div>
         </div>
 
         {/* Breakdown Metric Tiles */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-6 mt-6 border-t border-slate-100">
-          <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-lg bg-emerald-500 text-white flex items-center justify-center font-bold">
-              <Check className="w-5 h-5" />
+        {isMockTest ? (
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-6 mt-6 border-t border-slate-100">
+            <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center space-x-3">
+              <div className="w-9 h-9 rounded-lg bg-emerald-500 text-white flex items-center justify-center font-bold">
+                <Check className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-base sm:text-lg font-bold text-emerald-800 block leading-tight">
+                  +{Number(attempt.marksObtained ?? 0).toFixed(2)}
+                </span>
+                <span className="text-[11px] text-emerald-600 font-medium">
+                  Gross Marks ({attempt.correctAnswers} correct)
+                </span>
+              </div>
             </div>
-            <div>
-              <span className="text-lg font-bold text-emerald-800 block leading-tight">
-                {attempt.correctAnswers}
-              </span>
-              <span className="text-[11px] text-emerald-600 font-medium">Correct Answers</span>
-            </div>
-          </div>
 
-          <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200/80 flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-lg bg-rose-500 text-white flex items-center justify-center font-bold">
-              <X className="w-5 h-5" />
+            <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200/80 flex items-center space-x-3">
+              <div className="w-9 h-9 rounded-lg bg-rose-500 text-white flex items-center justify-center font-bold">
+                <MinusCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-base sm:text-lg font-bold text-rose-800 block leading-tight">
+                  -{Number(attempt.negativeMarksDeducted ?? 0).toFixed(2)}
+                </span>
+                <span className="text-[11px] text-rose-600 font-medium">
+                  Negative Marks ({attempt.incorrectAnswers} wrong)
+                </span>
+              </div>
             </div>
-            <div>
-              <span className="text-lg font-bold text-rose-800 block leading-tight">
-                {attempt.incorrectAnswers}
-              </span>
-              <span className="text-[11px] text-rose-600 font-medium">Incorrect Answers</span>
-            </div>
-          </div>
 
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-lg bg-slate-400 text-white flex items-center justify-center font-bold">
-              <HelpCircle className="w-5 h-5" />
+            <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200/80 flex items-center space-x-3">
+              <div className="w-9 h-9 rounded-lg bg-primaryPurple text-white flex items-center justify-center font-bold">
+                <Award className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-base sm:text-lg font-bold text-primaryPurple block leading-tight">
+                  {Number(attempt.netScore ?? 0).toFixed(2)}
+                </span>
+                <span className="text-[11px] text-purple-600 font-medium">
+                  Net Score ({score.toFixed(1)}%)
+                </span>
+              </div>
             </div>
-            <div>
-              <span className="text-lg font-bold text-slate-800 block leading-tight">
-                {attempt.unansweredCount}
-              </span>
-              <span className="text-[11px] text-slate-500 font-medium">Unanswered</span>
-            </div>
-          </div>
 
-          <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200/80 flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-lg bg-primaryPurple text-white flex items-center justify-center font-bold">
-              <Clock className="w-5 h-5" />
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center space-x-3">
+              <div className="w-9 h-9 rounded-lg bg-slate-400 text-white flex items-center justify-center font-bold">
+                <HelpCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-base sm:text-lg font-bold text-slate-800 block leading-tight">
+                  {attempt.unansweredCount}
+                </span>
+                <span className="text-[11px] text-slate-500 font-medium">Unanswered (0 deduction)</span>
+              </div>
             </div>
-            <div>
-              <span className="text-lg font-bold text-primaryPurple font-mono block leading-tight">
-                {formatTime(attempt.timeSpentSeconds)}
-              </span>
-              <span className="text-[11px] text-purple-600 font-medium">Time Taken</span>
+
+            <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200/80 flex items-center space-x-3 col-span-2 sm:col-span-1">
+              <div className="w-9 h-9 rounded-lg bg-primaryPurple text-white flex items-center justify-center font-bold">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-base sm:text-lg font-bold text-primaryPurple font-mono block leading-tight">
+                  {formatTime(attempt.timeSpentSeconds)}
+                </span>
+                <span className="text-[11px] text-purple-600 font-medium">Time Taken</span>
+              </div>
             </div>
           </div>
-        </div>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-6 mt-6 border-t border-slate-100">
+            <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center space-x-3">
+              <div className="w-9 h-9 rounded-lg bg-emerald-500 text-white flex items-center justify-center font-bold">
+                <Check className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-lg font-bold text-emerald-800 block leading-tight">
+                  {attempt.correctAnswers}
+                </span>
+                <span className="text-[11px] text-emerald-600 font-medium">Correct Answers</span>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-rose-50/70 border border-rose-200/80 flex items-center space-x-3">
+              <div className="w-9 h-9 rounded-lg bg-rose-500 text-white flex items-center justify-center font-bold">
+                <X className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-lg font-bold text-rose-800 block leading-tight">
+                  {attempt.incorrectAnswers}
+                </span>
+                <span className="text-[11px] text-rose-600 font-medium">Incorrect Answers</span>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center space-x-3">
+              <div className="w-9 h-9 rounded-lg bg-slate-400 text-white flex items-center justify-center font-bold">
+                <HelpCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-lg font-bold text-slate-800 block leading-tight">
+                  {attempt.unansweredCount}
+                </span>
+                <span className="text-[11px] text-slate-500 font-medium">Unanswered</span>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-purple-50/70 border border-purple-200/80 flex items-center space-x-3">
+              <div className="w-9 h-9 rounded-lg bg-primaryPurple text-white flex items-center justify-center font-bold">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-lg font-bold text-primaryPurple font-mono block leading-tight">
+                  {formatTime(attempt.timeSpentSeconds)}
+                </span>
+                <span className="text-[11px] text-purple-600 font-medium">Time Taken</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Question Filter Tabs */}
@@ -282,12 +437,59 @@ export const QuizResults: React.FC<QuizResultsProps> = ({
                   <span className="text-[11px] text-slate-400 capitalize font-medium">
                     • {q.difficulty}
                   </span>
+                  {isMockTest && (
+                    <span
+                      className={`text-[11px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                        !isAnswered
+                          ? 'bg-slate-100 text-slate-600'
+                          : isCorrect
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-rose-100 text-rose-800'
+                      }`}
+                    >
+                      {!isAnswered
+                        ? '0.00 marks'
+                        : isCorrect
+                        ? `+${quiz.marksPerCorrect ?? 1} marks`
+                        : `-${quiz.negativeMarksPerIncorrect ?? 0} marks`}
+                    </span>
+                  )}
                 </div>
 
-                <div className="flex items-center space-x-1.5 text-[11px] text-slate-500 font-medium">
-                  <BookOpen className="w-3.5 h-3.5 text-primaryPurple" />
-                  <span>PDF Page {q.sourcePageNumber}</span>
-                </div>
+                {/* Source Page Citation Control */}
+                {typeof q.sourcePageNumber === 'number' && q.sourcePageNumber > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onNavigateToPage) {
+                        onNavigateToPage(q.sourcePageNumber);
+                      }
+                    }}
+                    disabled={!onNavigateToPage}
+                    title={
+                      onNavigateToPage
+                        ? `Jump to Page ${q.sourcePageNumber} in PDF Reader`
+                        : `Grounded in source PDF (Page ${q.sourcePageNumber})`
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                      onNavigateToPage
+                        ? 'bg-purple-50 hover:bg-purple-100 text-primaryPurple border border-purple-200/80 shadow-2xs hover:shadow-xs cursor-pointer focus:outline-none focus:ring-2 focus:ring-primaryPurple/40'
+                        : 'bg-slate-50 text-slate-500 border border-slate-200/80 cursor-default'
+                    }`}
+                    aria-label={`Source citation: PDF Page ${q.sourcePageNumber}`}
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-primaryPurple shrink-0" />
+                    <span>PDF Page {q.sourcePageNumber}</span>
+                    {onNavigateToPage && (
+                      <ExternalLink className="w-2.5 h-2.5 opacity-60 ml-0.5" />
+                    )}
+                  </button>
+                ) : (
+                  <div className="flex items-center space-x-1.5 text-[11px] text-slate-400 font-medium">
+                    <BookOpen className="w-3.5 h-3.5 text-slate-300" />
+                    <span>General Citation</span>
+                  </div>
+                )}
               </div>
 
               {/* Question Text */}

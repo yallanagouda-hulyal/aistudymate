@@ -91,11 +91,11 @@ export const baseEnvSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   AI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   DAILY_AI_JOB_LIMIT: z.string().default('15').transform((val) => parseInt(val, 10)),
-  AI_MAX_INPUT_TOKENS: z.string().default('8000').transform((val) => parseInt(val, 10)),
+  AI_MAX_INPUT_TOKENS: z.string().default('32000').transform((val) => parseInt(val, 10)),
   AI_MAX_OUTPUT_TOKENS: z.string().default('8192').transform((val) => parseInt(val, 10)),
   AI_MOCK_MODE: z.string().default('false').transform((val) => val === 'true' || val === '1'),
-  MAX_PDF_FILE_SIZE_MB: z.string().default('5').transform((val) => parseInt(val, 10)),
-  MAX_PDF_PAGES: z.string().default('25').transform((val) => parseInt(val, 10)),
+  MAX_PDF_FILE_SIZE_MB: z.string().default('20').transform((val) => parseInt(val, 10)),
+  MAX_PDF_PAGES: z.string().default('50').transform((val) => parseInt(val, 10)),
   ENABLE_INLINE_WORKER: z
     .string()
     .default('true')

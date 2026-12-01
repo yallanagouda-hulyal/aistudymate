@@ -2,10 +2,17 @@ import { createApp } from '../app.js';
 import { connectDatabase, disconnectDatabase } from '../config/database.js';
 import { Student } from '../models/Student.js';
 import { DocumentModel, DocumentPage } from '../models/Document.js';
+import { AIJob } from '../models/AIJob.js';
+import { Note, Summary } from '../models/NoteAndSummary.js';
+import { Quiz } from '../models/Quiz.js';
+import { AIJobProcessorService } from '../services/aiJobProcessor.service.js';
+import { DocumentProcessingService } from '../services/document.service.js';
+import { env } from '../config/env.js';
 import { Server } from 'http';
 import fs from 'fs';
 import {
   buildValidPdf,
+  buildPdfOfExactSize,
   buildScannedPdf,
   buildCorruptedPdf,
   buildEncryptedPdf,
@@ -83,7 +90,7 @@ async function runDocumentIntegrationTests() {
           name: 'Kavitha Patil',
           email: emailB,
           password: passwordB,
-          preferredLanguage: 'Kannada',
+          preferredLanguage: 'English',
         }),
       });
       const rawCookieB = resB.headers.get('set-cookie');
@@ -153,7 +160,7 @@ async function runDocumentIntegrationTests() {
     }
 
     // -------------------------------------------------------------
-    // Test 3: Reject files over 5 MB (HTTP 400)
+    // Test 3: Reject files over 20 MB (HTTP 400)
     // -------------------------------------------------------------
     {
       const oversized = buildOversizedPdf();
@@ -167,22 +174,24 @@ async function runDocumentIntegrationTests() {
       });
 
       const body: any = await res.json();
-      const passed = res.status === 400 && body.success === false && body.error?.message?.includes('5 MB');
+      const passed = res.status === 400 && body.success === false && body.error?.message?.includes('20 MB');
 
       results.push({
-        scenario: '3. Reject files exceeding 5 MB limit with HTTP 400',
+        scenario: '3. Reject files exceeding 20 MB limit with HTTP 400',
         passed,
-        details: passed ? `Rejected >5MB with: ${body.error?.message}` : `Status: ${res.status}`,
+        details: passed
+          ? `Rejected >20MB (${oversized.length} bytes) with: ${body.error?.message}`
+          : `Status: ${res.status}, body: ${JSON.stringify(body)}`,
       });
     }
 
     // -------------------------------------------------------------
-    // Test 4: Reject PDFs over 25 pages (HTTP 400)
+    // Test 4: Reject PDFs over 50 pages (51 pages -> HTTP 400)
     // -------------------------------------------------------------
     {
-      const longPdf = buildValidPdf(26);
+      const longPdf = buildValidPdf(51);
       const formData = new FormData();
-      formData.append('file', new Blob([longPdf], { type: 'application/pdf' }), 'long_syllabus.pdf');
+      formData.append('file', new Blob([longPdf], { type: 'application/pdf' }), 'long_syllabus_51p.pdf');
 
       const res = await fetch(`${docUrl}/upload`, {
         method: 'POST',
@@ -191,12 +200,18 @@ async function runDocumentIntegrationTests() {
       });
 
       const body: any = await res.json();
-      const passed = res.status === 400 && body.success === false && body.error?.message?.includes('25');
+      const passed =
+        res.status === 400 &&
+        body.success === false &&
+        body.error?.message?.includes('50 pages') &&
+        body.error?.message?.includes('51 pages');
 
       results.push({
-        scenario: '4. Reject PDFs over 25 pages limit with HTTP 400',
+        scenario: '4. Reject PDFs over 50 pages limit (51 pages) with HTTP 400',
         passed,
-        details: passed ? `Rejected 26 pages with: ${body.error?.message}` : `Status: ${res.status}`,
+        details: passed
+          ? `Rejected 51 pages with: ${body.error?.message}`
+          : `Status: ${res.status}, body: ${JSON.stringify(body)}`,
       });
     }
 
@@ -459,6 +474,187 @@ async function runDocumentIntegrationTests() {
     }
 
     // -------------------------------------------------------------
+    // Test 15: Accept valid PDF between 5 MB and 20 MB (e.g. 6 MB)
+    // -------------------------------------------------------------
+    {
+      const sixMbBytes = 6 * 1024 * 1024;
+      const sixMbPdf = buildPdfOfExactSize(sixMbBytes, 3);
+      const formData = new FormData();
+      formData.append('file', new Blob([sixMbPdf], { type: 'application/pdf' }), 'textbook_6mb.pdf');
+
+      const res = await fetch(`${docUrl}/upload`, {
+        method: 'POST',
+        headers: { Cookie: cookieB },
+        body: formData,
+      });
+
+      const body: any = await res.json();
+      const docId = body.data?.document?._id;
+
+      const passed =
+        res.status === 201 &&
+        body.success === true &&
+        body.data?.document?.fileSize === sixMbBytes &&
+        body.data?.document?.pageCount === 3;
+
+      if (docId) {
+        await fetch(`${docUrl}/${docId}`, { method: 'DELETE', headers: { Cookie: cookieB } });
+      }
+
+      results.push({
+        scenario: '15. Accept valid PDF between 5 MB and 20 MB (6 MB, 3 pages)',
+        passed,
+        details: passed
+          ? `Accepted 6 MB (${sixMbBytes} bytes) PDF with 3 extracted pages`
+          : `Status: ${res.status}, body: ${JSON.stringify(body)}`,
+      });
+    }
+
+    // -------------------------------------------------------------
+    // Test 16: Accept valid PDF at exact 20 MB limit (20 * 1024 * 1024 bytes) & reject 20 MB + 1 byte
+    // -------------------------------------------------------------
+    {
+      const exactTwentyMbBytes = 20 * 1024 * 1024;
+      const exactPdf = buildPdfOfExactSize(exactTwentyMbBytes, 2);
+      const formData = new FormData();
+      formData.append('file', new Blob([exactPdf], { type: 'application/pdf' }), 'exact_20mb.pdf');
+
+      const res = await fetch(`${docUrl}/upload`, {
+        method: 'POST',
+        headers: { Cookie: cookieB },
+        body: formData,
+      });
+
+      const body: any = await res.json();
+      const docId = body.data?.document?._id;
+
+      // Also verify 20 MB + 1 byte is rejected by validatePdfBuffer
+      const oneByteOverValidation = await DocumentProcessingService.validatePdfBuffer(
+        Buffer.alloc(exactTwentyMbBytes + 1, 0x20)
+      );
+
+      const passed =
+        res.status === 201 &&
+        body.success === true &&
+        body.data?.document?.fileSize === exactTwentyMbBytes &&
+        body.data?.document?.pageCount === 2 &&
+        oneByteOverValidation.isValid === false &&
+        Boolean(oneByteOverValidation.errorMessage?.includes('20 MB'));
+
+      if (docId) {
+        await fetch(`${docUrl}/${docId}`, { method: 'DELETE', headers: { Cookie: cookieB } });
+      }
+
+      results.push({
+        scenario: '16. Accept valid PDF at exact 20 MB limit (20,971,520 bytes) and reject 20 MB + 1 byte',
+        passed,
+        details: passed
+          ? `Accepted exact 20 MB (${exactTwentyMbBytes} bytes); rejected ${exactTwentyMbBytes + 1} bytes`
+          : `Status: ${res.status}, overValid: ${oneByteOverValidation.isValid}`,
+      });
+    }
+
+    // -------------------------------------------------------------
+    // Test 17: Accept valid 50-page PDF, extract all 50 DocumentPages & verify AI generation across 50 pages
+    // -------------------------------------------------------------
+    {
+      const fiftyPagePdf = buildValidPdf(50);
+      const formData = new FormData();
+      formData.append('file', new Blob([fiftyPagePdf], { type: 'application/pdf' }), 'complete_50_pages.pdf');
+
+      const res = await fetch(`${docUrl}/upload`, {
+        method: 'POST',
+        headers: { Cookie: cookieB },
+        body: formData,
+      });
+
+      const body: any = await res.json();
+      const doc50Id = body.data?.document?._id;
+      const pageDocs = doc50Id
+        ? await DocumentPage.find({ documentId: doc50Id }).sort({ pageNumber: 1 }).lean()
+        : [];
+
+      const studentB = await Student.findOne({ email: emailB });
+      const prevMockMode = env.AI_MOCK_MODE;
+      const prevInlineWorker = env.ENABLE_INLINE_WORKER;
+      env.AI_MOCK_MODE = true;
+      env.ENABLE_INLINE_WORKER = false;
+
+      let ai50Passed = false;
+      try {
+        if (doc50Id && studentB) {
+          const studentBIdStr = studentB._id.toString();
+
+          const { job: notesJob } = await AIJobProcessorService.submitJob({
+            studentId: studentBIdStr,
+            documentId: doc50Id,
+            jobType: 'notes',
+            configuration: { noteType: 'detailed', pageRange: { allPages: true } },
+          });
+          const completedNotesJob = await AIJobProcessorService.processJob(notesJob._id.toString());
+
+          const { job: summaryJob } = await AIJobProcessorService.submitJob({
+            studentId: studentBIdStr,
+            documentId: doc50Id,
+            jobType: 'summary',
+            configuration: { summaryType: 'short', pageRange: { allPages: true } },
+          });
+          const completedSummaryJob = await AIJobProcessorService.processJob(summaryJob._id.toString());
+
+          const { job: quizJob } = await AIJobProcessorService.submitJob({
+            studentId: studentBIdStr,
+            documentId: doc50Id,
+            jobType: 'quiz',
+            configuration: { numQuestions: 10, difficulty: 'medium', pageRange: { allPages: true } },
+          });
+          const completedQuizJob = await AIJobProcessorService.processJob(quizJob._id.toString());
+
+          const noteDoc = completedNotesJob?.resultId ? await Note.findById(completedNotesJob.resultId).lean() : null;
+          const summaryDoc = completedSummaryJob?.resultId ? await Summary.findById(completedSummaryJob.resultId).lean() : null;
+          const quizDoc = completedQuizJob?.resultId ? await Quiz.findById(completedQuizJob.resultId).lean() : null;
+
+          ai50Passed =
+            completedNotesJob?.status === 'completed' &&
+            noteDoc?.pageReferences?.length === 50 &&
+            noteDoc.pageReferences[0] === 1 &&
+            noteDoc.pageReferences[49] === 50 &&
+            completedSummaryJob?.status === 'completed' &&
+            summaryDoc?.pageReferences?.length === 50 &&
+            completedQuizJob?.status === 'completed' &&
+            quizDoc?.questions?.length === 10;
+
+          await Note.deleteMany({ studentId: studentB._id });
+          await Summary.deleteMany({ studentId: studentB._id });
+          await Quiz.deleteMany({ studentId: studentB._id });
+          await AIJob.deleteMany({ studentId: studentB._id });
+        }
+      } finally {
+        env.AI_MOCK_MODE = prevMockMode;
+        env.ENABLE_INLINE_WORKER = prevInlineWorker;
+        if (doc50Id) {
+          await fetch(`${docUrl}/${doc50Id}`, { method: 'DELETE', headers: { Cookie: cookieB } });
+        }
+      }
+
+      const passed =
+        res.status === 201 &&
+        body.success === true &&
+        body.data?.document?.pageCount === 50 &&
+        pageDocs.length === 50 &&
+        pageDocs[0].pageNumber === 1 &&
+        pageDocs[49].pageNumber === 50 &&
+        ai50Passed;
+
+      results.push({
+        scenario: '17. Accept 50-page PDF, store all 50 DocumentPages, and complete Notes, Summary & Quiz generation across 50 pages',
+        passed,
+        details: passed
+          ? `Uploaded 50 pages, stored ${pageDocs.length} DocumentPages (1..50), and generated Notes/Summary/Quiz across all 50 pages`
+          : `Status: ${res.status}, pageDocs: ${pageDocs.length}, ai50Passed: ${ai50Passed}`,
+      });
+    }
+
+    // -------------------------------------------------------------
     // SUMMARY REPORT
     // -------------------------------------------------------------
     console.log('\n======================================================');
@@ -480,7 +676,7 @@ async function runDocumentIntegrationTests() {
     console.log(`Total: ${totalPassed}/${results.length} scenarios passed.`);
 
     if (allPassed) {
-      console.log('🎉 ALL 12 PHASE 5 DOCUMENT SCENARIOS PASSED 100%!\n');
+      console.log(`🎉 ALL ${results.length} PHASE 5 DOCUMENT SCENARIOS PASSED 100%!\n`);
     } else {
       console.error('⚠️ Some tests failed. Please inspect logs above.\n');
       process.exitCode = 1;

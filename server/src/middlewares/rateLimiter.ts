@@ -107,3 +107,18 @@ export const jobPollRateLimiter = createApiRateLimiter({
   useStudentKey: true,
   message: 'Job status polling rate limit exceeded. Please reduce polling frequency.',
 });
+
+/**
+ * Rate Limiter for Conversational AI Tutor Messages
+ * Limit: 20 messages per minute per authenticated student.
+ * Supports natural conversational pacing while preventing flooding.
+ * Failed 4xx requests do not consume quota.
+ */
+export const tutorMessageRateLimiter = createApiRateLimiter({
+  windowMs: 60 * 1000, // 1 minute
+  max: 20,
+  keyPrefix: 'tutor_msg',
+  useStudentKey: true,
+  skipFailedRequests: true,
+  message: 'Tutor message rate limit exceeded. You can send up to 20 messages per minute. Please pause for a moment.',
+});

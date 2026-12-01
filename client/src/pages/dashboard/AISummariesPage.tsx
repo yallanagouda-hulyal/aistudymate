@@ -17,6 +17,7 @@ import { documentApi } from '../../services/documentApi';
 import { aiApi } from '../../services/aiApi';
 import { DocumentItem } from '../../types/document';
 import { SummaryItem, SummaryType, AIJob } from '../../types/ai';
+import { MarkdownContentRenderer } from '../../components/workspace/MarkdownContentRenderer';
 
 export const AISummariesPage: React.FC = () => {
 
@@ -533,8 +534,10 @@ export const AISummariesPage: React.FC = () => {
                 </div>
 
                 {/* Content */}
-                <div className="text-xs sm:text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
-                  {activeSummary.content || activeSummary.summaryText}
+                <div className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                  <MarkdownContentRenderer
+                    content={activeSummary.content || activeSummary.summaryText || ''}
+                  />
                 </div>
 
                 {/* Key Takeaways */}

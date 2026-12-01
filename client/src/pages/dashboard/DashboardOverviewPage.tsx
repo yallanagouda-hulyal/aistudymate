@@ -285,7 +285,7 @@ export const DashboardOverviewPage: React.FC = () => {
                 Upload Study Material
               </h4>
               <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Add PDF notes up to 25 pages to your private library.
+                Add PDF notes up to 50 pages to your private library.
               </p>
             </div>
             <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-primaryPurple">

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import { AIJob, IAIJob, AIJobType, IAIJobConfiguration, AIErrorCategory } from '../models/AIJob.js';
 import { DocumentModel } from '../models/Document.js';
-import { Note, Summary } from '../models/NoteAndSummary.js';
+import { Note, Summary, MindMap, Flashcard, MindMapType } from '../models/NoteAndSummary.js';
 import { Quiz } from '../models/Quiz.js';
 import { AIProviderService } from './aiProvider.service.js';
 import { DocumentProcessingService } from './document.service.js';
@@ -1045,7 +1045,7 @@ export class AIJobProcessorService {
           usage,
         });
       } else if (job.jobType === 'quiz') {
-        const numQuestions = (job.configuration.numQuestions as 5 | 10 | 15 | 20) || 10;
+        const numQuestions = (job.configuration.numQuestions as 5 | 10 | 15 | 20 | 25 | 30) || 10;
         const difficulty = job.configuration.difficulty || 'medium';
         const targetExam = job.configuration.targetExam || 'Competitive Exams';
 
@@ -1093,6 +1093,11 @@ export class AIJobProcessorService {
               title: output.title,
               numQuestions: output.questions.length,
               difficulty,
+              testType: (job.configuration.testType as 'practice_quiz' | 'mock_test') || 'practice_quiz',
+              durationMinutes: typeof job.configuration.durationMinutes === 'number' ? job.configuration.durationMinutes : null,
+              marksPerCorrect: typeof job.configuration.marksPerCorrect === 'number' ? job.configuration.marksPerCorrect : 1,
+              negativeMarksPerIncorrect: typeof job.configuration.negativeMarksPerIncorrect === 'number' ? job.configuration.negativeMarksPerIncorrect : 0,
+              cutoffScore: typeof job.configuration.cutoffScore === 'number' ? job.configuration.cutoffScore : null,
               targetExam,
               customFocus: job.configuration.customFocus,
               pageRange: job.configuration.pageRange || { allPages: true },
@@ -1111,6 +1116,163 @@ export class AIJobProcessorService {
           studentId: job.studentId,
           resourceId: quiz._id as mongoose.Types.ObjectId,
           rollbackResource: () => Quiz.deleteOne({ _id: quiz._id, sourceJobId: job._id }),
+          usage,
+        });
+      } else if (job.jobType === 'mindmap') {
+        const mapType = (job.configuration.mindMapType as MindMapType) || 'comprehensive';
+        const targetExam = job.configuration.targetExam || 'Competitive Exams';
+        const maxDepth = typeof job.configuration.maxDepth === 'number' ? job.configuration.maxDepth : 3;
+
+        const { output, usage } = await AIProviderService.generateMindMap({
+          documentTitle: document.originalFileName,
+          pages,
+          mapType,
+          targetExam,
+          customFocus: job.configuration.customFocus as string | undefined,
+          maxDepth,
+        });
+
+        const stillOwnedAfterLLM = await this.updateJobProgressWithOwnership(
+          jobId,
+          claimToken,
+          80,
+          options?.leaseDurationMs
+        );
+        if (!stillOwnedAfterLLM) {
+          return null;
+        }
+
+        if (options?.onBeforeComplete) {
+          await options.onBeforeComplete(claimed);
+        }
+
+        // Verify ownership AND source document existence right before creating the MindMap document
+        const canPersist = await this.verifyJobAndDocumentForPersistence({
+          jobId: job._id,
+          claimToken,
+          documentId: document._id,
+          studentId: job.studentId,
+        });
+        if (!canPersist) {
+          return null;
+        }
+
+        // Idempotent upsert keyed by sourceJobId to prevent duplicate MindMap creation for the same job
+        const mindMap = await MindMap.findOneAndUpdate(
+          { sourceJobId: job._id },
+          {
+            $setOnInsert: {
+              studentId: job.studentId,
+              documentId: document._id,
+              sourceJobId: job._id,
+              title: output.title,
+              centralTheme: output.centralTheme,
+              mapType: output.mapType,
+              examCode: targetExam || 'ssc',
+              language: 'en',
+              rootNodeId: output.rootNodeId,
+              nodes: output.nodes,
+              edges: output.edges,
+              sourcePageReferences: output.sourcePageReferences,
+            },
+          },
+          { upsert: true, new: true }
+        );
+
+        return await this.finalizePersistedResourceWithDocumentGuard({
+          jobId,
+          claimToken,
+          documentId: document._id as mongoose.Types.ObjectId,
+          studentId: job.studentId,
+          resourceId: mindMap._id as mongoose.Types.ObjectId,
+          rollbackResource: () => MindMap.deleteOne({ _id: mindMap._id, sourceJobId: job._id }),
+          usage,
+        });
+      } else if (job.jobType === 'flashcards') {
+        const deckName =
+          (job.configuration.deckName as string | undefined) ||
+          `${document.originalFileName} Flashcards`;
+        const cardCount =
+          typeof job.configuration.cardCount === 'number'
+            ? job.configuration.cardCount
+            : 10;
+        const difficulty = (job.configuration.difficulty as any) || 'mixed';
+        const targetExam = job.configuration.targetExam || 'Competitive Exams';
+
+        const { output, usage } = await AIProviderService.generateFlashcards({
+          documentTitle: document.originalFileName,
+          pages,
+          deckName,
+          cardCount,
+          difficulty,
+          chapter: job.configuration.chapter as string | undefined,
+          topic: job.configuration.topic as string | undefined,
+          targetExam,
+          customFocus: job.configuration.customFocus as string | undefined,
+        });
+
+        const stillOwnedAfterLLM = await this.updateJobProgressWithOwnership(
+          jobId,
+          claimToken,
+          80,
+          options?.leaseDurationMs
+        );
+        if (!stillOwnedAfterLLM) {
+          return null;
+        }
+
+        if (options?.onBeforeComplete) {
+          await options.onBeforeComplete(claimed);
+        }
+
+        // Verify ownership AND source document existence right before creating Flashcard documents
+        const canPersist = await this.verifyJobAndDocumentForPersistence({
+          jobId: job._id,
+          claimToken,
+          documentId: document._id,
+          studentId: job.studentId,
+        });
+        if (!canPersist) {
+          return null;
+        }
+
+        // Idempotent: delete any previous flashcards created for this sourceJobId (in case of retry)
+        await Flashcard.deleteMany({ sourceJobId: job._id });
+
+        const cardsToInsert = output.flashcards.map((c) => ({
+          studentId: job.studentId,
+          documentId: document._id,
+          sourceJobId: job._id,
+          deckName: output.deckName,
+          chapter: job.configuration.chapter as string | undefined,
+          topic: c.topic || (job.configuration.topic as string | undefined),
+          frontQuestion: c.frontQuestion,
+          backAnswer: c.backAnswer,
+          explanation: c.explanation,
+          language: 'en' as const,
+          difficulty: c.difficulty,
+          pageReferences: c.pageReferences,
+          sourcePageReferences: output.sourcePageReferences,
+          intervalDays: 1,
+          easeFactor: 2.5,
+          repetition: 0,
+          reviewCount: 0,
+          lapses: 0,
+          state: 'new' as const,
+          nextReviewDate: new Date(),
+          isBookmarked: false,
+        }));
+
+        const insertedCards = await Flashcard.insertMany(cardsToInsert);
+        const representativeId = insertedCards[0]._id as mongoose.Types.ObjectId;
+
+        return await this.finalizePersistedResourceWithDocumentGuard({
+          jobId,
+          claimToken,
+          documentId: document._id as mongoose.Types.ObjectId,
+          studentId: job.studentId,
+          resourceId: representativeId,
+          rollbackResource: () => Flashcard.deleteMany({ sourceJobId: job._id }),
           usage,
         });
       }

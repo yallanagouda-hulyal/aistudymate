@@ -37,6 +37,14 @@ export function createApp(configOverride?: AppConfigOverride): express.Applicati
           return callback(null, true);
         }
 
+        // In development, also accept localhost/127.0.0.1 origins (e.g., Vite auto-ports 5173, 5174, 5175)
+        if (
+          env.NODE_ENV === 'development' &&
+          /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)
+        ) {
+          return callback(null, true);
+        }
+
         // Reject unapproved browser origins by withholding Access-Control-Allow-Origin
         return callback(null, false);
       },

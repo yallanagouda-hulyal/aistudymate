@@ -1,80 +1,86 @@
 import React from 'react';
-import { 
-  Languages, 
-  Zap, 
-  BrainCircuit,
-  GraduationCap
+import {
+  FolderKanban,
+  ShieldCheck,
+  RotateCcw,
+  Target,
 } from 'lucide-react';
-import { useLanguage } from '../../context/LanguageContext';
+
+const BENEFITS = [
+  {
+    icon: FolderKanban,
+    title: 'All Study Resources in One Place',
+    desc: 'Keep your uploaded PDFs, AI-generated notes, summaries, mind maps, flashcards, and tutor conversations organized in a single focused workspace.',
+    accentBg: 'bg-brand-100 text-brand-700',
+    borderAccent: 'border-t-brand-600',
+  },
+  {
+    icon: ShieldCheck,
+    title: 'Source-Referenced Learning',
+    desc: 'Every note, quiz rationale, and AI Tutor explanation traces directly back to exact page numbers in your uploaded study PDFs so you can verify facts with confidence.',
+    accentBg: 'bg-emerald-100 text-emerald-700',
+    borderAccent: 'border-t-emerald-600',
+  },
+  {
+    icon: RotateCcw,
+    title: 'Better Revision Organisation',
+    desc: 'Replace passive re-reading with structured spaced-repetition flashcard queues, bookmarked cards, and saved topic histories across your library.',
+    accentBg: 'bg-blue-100 text-blue-700',
+    borderAccent: 'border-t-blue-600',
+  },
+  {
+    icon: Target,
+    title: 'Focused Exam Preparation & Tracking',
+    desc: 'Practise with timed quizzes and competitive mock tests featuring configurable negative marking, review markers, and complete attempt history tracking.',
+    accentBg: 'bg-amber-100 text-amber-700',
+    borderAccent: 'border-t-amber-600',
+  },
+];
 
 export const WhyChooseSection: React.FC = () => {
-  const { t } = useLanguage();
-
-  const points = [
-    {
-      icon: Languages,
-      title: t.whyChoose.point1Title,
-      desc: t.whyChoose.point1Desc,
-    },
-    {
-      icon: GraduationCap,
-      title: t.whyChoose.point2Title,
-      desc: t.whyChoose.point2Desc,
-    },
-    {
-      icon: Zap,
-      title: t.whyChoose.point3Title,
-      desc: t.whyChoose.point3Desc,
-    },
-    {
-      icon: BrainCircuit,
-      title: t.whyChoose.point4Title,
-      desc: t.whyChoose.point4Desc,
-    },
-  ];
-
   return (
-    <section className="py-20 sm:py-24 bg-[#F8F7FC] border-y border-surface-border">
+    <section className="py-20 sm:py-24 bg-white border-b border-slate-200/80">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto space-y-3 mb-16">
-          <span className="px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-lavender text-primaryPurple border border-brand-200">
-            {t.whyChoose.badge}
+        <div className="text-center max-w-3xl mx-auto space-y-4 mb-16">
+          <span className="inline-block px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold uppercase tracking-wider bg-indigo-100 text-indigo-800 border border-indigo-200">
+            Why AI StudyMate
           </span>
-          <h2 className="text-3xl sm:text-4xl font-black text-darkText tracking-tight">
-            {t.whyChoose.title}
+          <h2 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold text-slate-900 tracking-tight leading-tight">
+            Designed for Focused Exam Preparation
           </h2>
-          <p className="text-base sm:text-lg text-slate-600 font-normal">
-            {t.whyChoose.subtitle}
+          <p className="text-base sm:text-lg text-slate-600 leading-relaxed">
+            Built for Indian competitive exam aspirants who need clarity, speed, and dependable
+            revision workflows without distractions.
           </p>
         </div>
 
-        {/* 4 Cards Grid */}
+        {/* High-Contrast 2x2 Benefit Blocks */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
-          {points.map((point, idx) => {
-            const Icon = point.icon;
+          {BENEFITS.map((item) => {
+            const Icon = item.icon;
             return (
               <div
-                key={idx}
-                className="bg-white rounded-3xl p-7 sm:p-8 border border-surface-border shadow-soft-sm hover:shadow-soft-lg hover:border-brand-200 transition-all duration-300 flex items-start gap-5"
+                key={item.title}
+                className={`rounded-2xl bg-slate-50/70 hover:bg-white border border-slate-200 border-t-4 ${item.borderAccent} p-7 sm:p-8 shadow-soft-sm hover:shadow-soft-lg transition-all duration-200 flex items-start gap-5`}
               >
-                <div className="w-12 h-12 rounded-2xl bg-lavender text-primaryPurple flex items-center justify-center shrink-0 shadow-soft-sm mt-1">
+                <div
+                  className={`w-13 h-13 p-3.5 rounded-xl flex items-center justify-center shrink-0 ${item.accentBg}`}
+                >
                   <Icon className="w-6 h-6" />
                 </div>
                 <div className="space-y-2">
-                  <h3 className="text-lg font-bold text-darkText">
-                    {point.title}
+                  <h3 className="text-xl font-extrabold text-slate-900">
+                    {item.title}
                   </h3>
-                  <p className="text-xs sm:text-sm text-slate-600 leading-relaxed font-normal">
-                    {point.desc}
+                  <p className="text-base text-slate-600 leading-relaxed">
+                    {item.desc}
                   </p>
                 </div>
               </div>
             );
           })}
         </div>
-
       </div>
     </section>
   );

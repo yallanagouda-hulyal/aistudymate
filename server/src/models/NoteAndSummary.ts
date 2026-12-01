@@ -140,11 +140,16 @@ summarySchema.index(
 
 export const Summary = mongoose.model<ISummary>('Summary', summarySchema);
 
+export type MindMapType = 'chapter_wise' | 'topic_wise' | 'comprehensive';
+
 export interface IMindMapNode {
   id: string;
   label: string;
   category?: string;
   details?: string;
+  parentId?: string | null;
+  level?: number;
+  pageReferences?: number[];
 }
 
 export interface IMindMapEdge {
@@ -157,11 +162,16 @@ export interface IMindMap extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
   documentId?: mongoose.Types.ObjectId | null;
+  sourceJobId?: mongoose.Types.ObjectId;
   title: string;
+  centralTheme: string;
+  mapType: MindMapType;
   examCode: string;
   language: 'en';
+  rootNodeId: string;
   nodes: IMindMapNode[];
   edges: IMindMapEdge[];
+  sourcePageReferences: number[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -176,15 +186,27 @@ const mindMapSchema = new Schema<IMindMap>(
       alias: 'userId',
     },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', default: null, index: true },
+    sourceJobId: { type: Schema.Types.ObjectId, ref: 'AIJob', default: null },
     title: { type: String, required: true, trim: true },
+    centralTheme: { type: String, default: '', trim: true },
+    mapType: {
+      type: String,
+      enum: ['chapter_wise', 'topic_wise', 'comprehensive'],
+      default: 'comprehensive',
+      index: true,
+    },
     examCode: { type: String, default: 'ssc', index: true },
     language: { type: String, enum: ['en'], default: 'en' },
+    rootNodeId: { type: String, default: 'root' },
     nodes: [
       {
         id: { type: String, required: true },
         label: { type: String, required: true },
         category: { type: String },
         details: { type: String },
+        parentId: { type: String, default: null },
+        level: { type: Number, default: 0 },
+        pageReferences: { type: [Number], default: [] },
       },
     ],
     edges: [
@@ -194,29 +216,49 @@ const mindMapSchema = new Schema<IMindMap>(
         relationship: { type: String },
       },
     ],
+    sourcePageReferences: { type: [Number], default: [] },
   },
   { timestamps: true }
 );
 
 mindMapSchema.index({ studentId: 1, createdAt: -1 });
+mindMapSchema.index({ documentId: 1, studentId: 1 });
+mindMapSchema.index(
+  { sourceJobId: 1 },
+  { unique: true, partialFilterExpression: { sourceJobId: { $type: 'objectId' } } }
+);
 
 export const MindMap = mongoose.model<IMindMap>('MindMap', mindMapSchema);
+
+export type FlashcardDifficulty = 'easy' | 'medium' | 'hard';
+export type FlashcardState = 'new' | 'learning' | 'review' | 'relearning';
+export type FlashcardRating = 'again' | 'hard' | 'good' | 'easy';
 
 export interface IFlashcard extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
   documentId?: mongoose.Types.ObjectId | null;
+  sourceJobId?: mongoose.Types.ObjectId | null;
   deckName: string;
+  chapter?: string;
+  topic?: string;
   frontQuestion: string;
   backAnswer: string;
   explanation?: string;
   language: 'en';
-  difficulty: 'easy' | 'medium' | 'hard';
+  difficulty: FlashcardDifficulty;
+  pageReferences: number[];
+  sourcePageReferences: number[];
   intervalDays: number;
   easeFactor: number;
+  repetition: number;
   reviewCount: number;
+  lapses: number;
+  state: FlashcardState;
   nextReviewDate: Date;
   lastReviewedAt?: Date;
+  lastRating?: FlashcardRating | null;
+  isBookmarked: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -231,22 +273,44 @@ const flashcardSchema = new Schema<IFlashcard>(
       alias: 'userId',
     },
     documentId: { type: Schema.Types.ObjectId, ref: 'Document', default: null, index: true },
+    sourceJobId: { type: Schema.Types.ObjectId, ref: 'AIJob', default: null },
     deckName: { type: String, required: true, trim: true, index: true },
+    chapter: { type: String, trim: true },
+    topic: { type: String, trim: true },
     frontQuestion: { type: String, required: true },
     backAnswer: { type: String, required: true },
     explanation: { type: String },
     language: { type: String, enum: ['en'], default: 'en' },
     difficulty: { type: String, enum: ['easy', 'medium', 'hard'], default: 'medium' },
+    pageReferences: { type: [Number], default: [] },
+    sourcePageReferences: { type: [Number], default: [] },
     intervalDays: { type: Number, default: 1 },
     easeFactor: { type: Number, default: 2.5 },
+    repetition: { type: Number, default: 0 },
     reviewCount: { type: Number, default: 0 },
+    lapses: { type: Number, default: 0 },
+    state: {
+      type: String,
+      enum: ['new', 'learning', 'review', 'relearning'],
+      default: 'new',
+    },
     nextReviewDate: { type: Date, default: Date.now, index: true },
     lastReviewedAt: { type: Date },
+    lastRating: {
+      type: String,
+      enum: ['again', 'hard', 'good', 'easy'],
+      default: null,
+    },
+    isBookmarked: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
 
 flashcardSchema.index({ studentId: 1, nextReviewDate: 1 });
 flashcardSchema.index({ studentId: 1, createdAt: -1 });
+flashcardSchema.index({ studentId: 1, deckName: 1 });
+flashcardSchema.index({ studentId: 1, documentId: 1 });
+flashcardSchema.index({ studentId: 1, isBookmarked: 1 });
+flashcardSchema.index({ sourceJobId: 1 }, { sparse: true });
 
 export const Flashcard = mongoose.model<IFlashcard>('Flashcard', flashcardSchema);

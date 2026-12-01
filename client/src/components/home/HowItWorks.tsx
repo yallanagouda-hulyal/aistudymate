@@ -1,118 +1,114 @@
 import React from 'react';
-import { 
-  FileUp, 
-  Sliders, 
-  PlayCircle, 
-  Award, 
-  ChevronRight 
+import {
+  Target,
+  FileUp,
+  Sparkles,
+  GraduationCap,
+  TrendingUp,
 } from 'lucide-react';
-import { useLanguage } from '../../context/LanguageContext';
+
+const JOURNEY_STEPS = [
+  {
+    num: '01',
+    title: 'Choose your exam',
+    desc: 'Select your target competitive examination and core subjects to tailor your workspace.',
+    icon: Target,
+    accent: 'from-brand-700 to-indigo-700',
+  },
+  {
+    num: '02',
+    title: 'Upload or explore study materials',
+    desc: 'Upload text-selectable PDFs (up to 50 pages / 20 MB) into your private study library.',
+    icon: FileUp,
+    accent: 'from-indigo-700 to-blue-700',
+  },
+  {
+    num: '03',
+    title: 'Learn using AI-powered tools',
+    desc: 'Generate structured notes, summaries, concept mind maps, and ask the AI Study Tutor.',
+    icon: Sparkles,
+    accent: 'from-brand-600 to-purple-700',
+  },
+  {
+    num: '04',
+    title: 'Practise and revise',
+    desc: 'Attempt timed quizzes, competitive mock tests, and spaced-repetition flashcard sessions.',
+    icon: GraduationCap,
+    accent: 'from-emerald-600 to-teal-700',
+  },
+  {
+    num: '05',
+    title: 'Track your progress',
+    desc: 'Review attempt history, inspect answer rationales, and stay on top of due revision queues.',
+    icon: TrendingUp,
+    accent: 'from-amber-600 to-orange-600',
+  },
+];
 
 export const HowItWorks: React.FC = () => {
-  const { t } = useLanguage();
-
-  const steps = [
-    {
-      num: '01',
-      icon: FileUp,
-      title: t.howItWorks.step1Title,
-      desc: t.howItWorks.step1Desc,
-      tag: 'Step 1: Input',
-    },
-    {
-      num: '02',
-      icon: Sliders,
-      title: t.howItWorks.step2Title,
-      desc: t.howItWorks.step2Desc,
-      tag: 'Step 2: Customize',
-    },
-    {
-      num: '03',
-      icon: PlayCircle,
-      title: t.howItWorks.step3Title,
-      desc: t.howItWorks.step3Desc,
-      tag: 'Step 3: Test',
-    },
-    {
-      num: '04',
-      icon: Award,
-      title: t.howItWorks.step4Title,
-      desc: t.howItWorks.step4Desc,
-      tag: 'Step 4: Master',
-    },
-  ];
-
   return (
-    <section id="how-it-works" className="py-20 sm:py-24 bg-white border-y border-surface-border relative overflow-hidden">
-      
-      {/* Decorative background glow */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[350px] bg-lavender/50 rounded-full blur-3xl pointer-events-none -z-10" />
-
+    <section id="how-it-works" className="py-20 sm:py-24 bg-white border-b border-slate-200/80">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        
         {/* Section Header */}
-        <div className="text-center max-w-3xl mx-auto space-y-3 mb-16">
-          <span className="px-3.5 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-lavender text-primaryPurple border border-brand-200">
-            {t.howItWorks.badge}
+        <div className="text-center max-w-3xl mx-auto space-y-4 mb-16">
+          <span className="inline-block px-4 py-1.5 rounded-full text-xs sm:text-sm font-bold uppercase tracking-wider bg-brand-100 text-brand-800 border border-brand-200">
+            5-Step Learning Journey
           </span>
-          <h2 className="text-3xl sm:text-4xl font-black text-darkText tracking-tight">
-            {t.howItWorks.title}
+          <h2 className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold text-slate-900 tracking-tight leading-tight">
+            How AI StudyMate Works
           </h2>
-          <p className="text-base sm:text-lg text-slate-600 font-normal">
-            {t.howItWorks.subtitle}
+          <p className="text-base sm:text-lg text-slate-600 leading-relaxed">
+            A clear, repeatable workflow that takes you from raw study material to confident exam
+            performance.
           </p>
         </div>
 
-        {/* 4 Steps Grid with connecting elements */}
+        {/* Connected Visual Timeline */}
         <div className="relative">
-          
-          {/* Connecting line on desktop */}
-          <div className="hidden lg:block absolute top-1/2 left-8 right-8 h-0.5 bg-gradient-to-r from-brand-200 via-primaryPurple to-brand-200 -translate-y-12 -z-0 opacity-40" />
+          {/* Desktop Gradient Connecting Track */}
+          <div
+            className="hidden lg:block absolute top-8 left-12 right-12 h-1 rounded-full bg-gradient-to-r from-brand-200 via-indigo-400 to-brand-200"
+            aria-hidden="true"
+          />
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 sm:gap-8 relative z-10">
-            {steps.map((step, idx) => {
+          {/* Mobile Vertical Connecting Track */}
+          <div
+            className="lg:hidden absolute top-6 bottom-6 left-7 w-0.5 bg-gradient-to-b from-brand-300 via-indigo-300 to-brand-200"
+            aria-hidden="true"
+          />
+
+          <ol className="grid grid-cols-1 lg:grid-cols-5 gap-6 sm:gap-5 relative z-10">
+            {JOURNEY_STEPS.map((step) => {
               const Icon = step.icon;
               return (
-                <div
-                  key={idx}
-                  className="bg-[#FAFAFE] rounded-3xl p-7 border border-surface-border hover:border-brand-300 shadow-soft-sm hover:shadow-soft-lg transition-all duration-300 flex flex-col justify-between group hover:-translate-y-1"
+                <li
+                  key={step.num}
+                  className="relative pl-16 lg:pl-0 flex flex-col lg:items-center lg:text-center group"
                 >
-                  <div>
-                    {/* Top Row: Step Number & Icon */}
-                    <div className="flex items-center justify-between mb-6">
-                      <div className="w-13 h-13 p-3.5 rounded-2xl bg-white text-primaryPurple border border-brand-200 shadow-soft-sm group-hover:bg-primaryPurple group-hover:text-white transition-colors duration-200">
-                        <Icon className="w-6 h-6" />
-                      </div>
-                      <span className="text-2xl font-black tracking-tight text-brand-300 group-hover:text-primaryPurple transition-colors">
-                        {step.num}
-                      </span>
-                    </div>
+                  {/* Number + Icon Node */}
+                  <div
+                    className={`absolute left-0 top-0 lg:static w-14 h-14 rounded-2xl bg-gradient-to-br ${step.accent} text-white flex items-center justify-center shadow-soft-lg ring-4 ring-white group-hover:scale-105 transition-transform duration-200`}
+                  >
+                    <Icon className="w-6 h-6" />
+                  </div>
 
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block mb-2">
-                      {step.tag}
+                  {/* Step Card */}
+                  <div className="w-full lg:mt-6 rounded-2xl bg-slate-50 border border-slate-200/90 p-5 sm:p-6 group-hover:bg-white group-hover:border-brand-300 group-hover:shadow-soft transition-all duration-200 flex-1 flex flex-col">
+                    <span className="text-xs font-extrabold font-mono text-brand-700 tracking-wider mb-1.5">
+                      STEP {step.num}
                     </span>
-
-                    {/* Step Title & Description */}
-                    <h3 className="text-base sm:text-lg font-bold text-darkText mb-2.5">
+                    <h3 className="text-base sm:text-lg font-extrabold text-slate-900 leading-snug mb-2">
                       {step.title}
                     </h3>
-                    <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                    <p className="text-sm text-slate-600 leading-relaxed">
                       {step.desc}
                     </p>
                   </div>
-
-                  {/* Indicator arrow */}
-                  <div className="pt-4 mt-6 border-t border-slate-200/60 flex items-center gap-1.5 text-xs font-semibold text-primaryPurple">
-                    <span>{idx === 3 ? 'Completed' : 'Proceed'}</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </div>
-                </div>
+                </li>
               );
             })}
-          </div>
-
+          </ol>
         </div>
-
       </div>
     </section>
   );

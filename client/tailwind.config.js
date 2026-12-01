@@ -29,10 +29,19 @@ export default {
           card: '#FFFFFF',
           subtle: '#F5F0FF',
           border: '#E8E3F5',
+        },
+        editorial: {
+          paper: '#FAF9F6',
+          stone: '#F3F1EC',
+          ink: '#141625',
+          muted: '#52566B',
+          border: '#E6E3DC',
         }
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+        serif: ['Newsreader', 'Georgia', 'Cambria', 'Times New Roman', 'serif'],
+        mono: ['JetBrains Mono', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
       },
       boxShadow: {
         'soft-sm': '0 2px 8px -2px rgba(91, 33, 182, 0.06)',

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   GraduationCap,
@@ -13,6 +13,7 @@ import {
   Play,
   Eye,
   FileText,
+  X,
 } from 'lucide-react';
 import { aiApi } from '../../services/aiApi';
 import { documentApi } from '../../services/documentApi';
@@ -25,6 +26,7 @@ import { DocumentItem } from '../../types/document';
 import { QuizGeneratorModal } from '../../components/quiz/QuizGeneratorModal';
 import { QuizPlayer } from '../../components/quiz/QuizPlayer';
 import { QuizResults } from '../../components/quiz/QuizResults';
+import { PDFReader } from '../../components/workspace/PDFReader';
 
 type PageViewMode = 'list' | 'player' | 'results';
 
@@ -44,6 +46,7 @@ export const AIQuizzesPage: React.FC = () => {
 
   // Active quiz playing or reviewing
   const [activeQuiz, setActiveQuiz] = useState<QuizItem | null>(null);
+  const [isRetakeMode, setIsRetakeMode] = useState<boolean>(false);
   const [activeResult, setActiveResult] = useState<{
     attempt: QuizAttemptItem;
     questions: QuizQuestionItem[];
@@ -60,6 +63,24 @@ export const AIQuizzesPage: React.FC = () => {
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  // Split-Screen PDF Citation Reader Drawer
+  const [showPdfDrawer, setShowPdfDrawer] = useState<boolean>(false);
+  const [pdfDrawerDoc, setPdfDrawerDoc] = useState<DocumentItem | null>(null);
+  const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  const [loadingPdf, setLoadingPdf] = useState<boolean>(false);
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [targetPdfPage, setTargetPdfPage] = useState<number>(1);
+  const blobUrlRef = useRef<string | null>(null);
+
+  // Clean up PDF blob url on unmount
+  useEffect(() => {
+    return () => {
+      if (blobUrlRef.current) {
+        window.URL.revokeObjectURL(blobUrlRef.current);
+      }
+    };
+  }, []);
 
   // Load initial quizzes & documents
   useEffect(() => {
@@ -92,8 +113,9 @@ export const AIQuizzesPage: React.FC = () => {
     }
   };
 
-  const startQuiz = async (quiz: QuizItem) => {
+  const startQuiz = async (quiz: QuizItem, isRetake: boolean = false) => {
     try {
+      setIsRetakeMode(isRetake);
       setLoading(true);
       // Fetch fresh sanitized quiz
       const { quiz: freshQuiz } = await aiApi.getQuiz(quiz._id);
@@ -147,6 +169,45 @@ export const AIQuizzesPage: React.FC = () => {
     });
     // Immediately launch player
     startQuiz(newQuiz);
+  };
+
+  // Open PDF Reader Drawer to a specific cited page
+  const handleNavigateToPage = async (pageNumber: number) => {
+    if (!activeQuiz) return;
+
+    let docId: string | null = null;
+    if (typeof activeQuiz.documentId === 'string') {
+      docId = activeQuiz.documentId;
+    } else if (activeQuiz.documentId && typeof activeQuiz.documentId === 'object') {
+      docId = (activeQuiz.documentId as any)._id;
+    }
+
+    if (!docId) return;
+
+    const docObj = documents.find((d) => d._id === docId);
+    if (!docObj) return;
+
+    setPdfDrawerDoc(docObj);
+    setTargetPdfPage(pageNumber);
+    setShowPdfDrawer(true);
+
+    if (!pdfBlobUrl || pdfDrawerDoc?._id !== docId) {
+      try {
+        setLoadingPdf(true);
+        setPdfError(null);
+        const url = await documentApi.getPreviewBlobUrl(docId);
+        if (blobUrlRef.current) {
+          window.URL.revokeObjectURL(blobUrlRef.current);
+        }
+        blobUrlRef.current = url;
+        setPdfBlobUrl(url);
+      } catch (err: any) {
+        console.error('Failed to stream PDF preview:', err);
+        setPdfError('Unable to load PDF preview in drawer.');
+      } finally {
+        setLoadingPdf(false);
+      }
+    }
   };
 
   const handleDeleteQuiz = async () => {
@@ -216,23 +277,27 @@ export const AIQuizzesPage: React.FC = () => {
       {viewMode === 'player' && activeQuiz ? (
         <QuizPlayer
           quiz={activeQuiz}
+          isRetake={isRetakeMode}
           onExit={() => {
             setViewMode('list');
+            setIsRetakeMode(false);
             navigate('/dashboard/quizzes');
           }}
           onComplete={(result) => {
             setActiveResult(result);
             setViewMode('results');
+            setIsRetakeMode(false);
             // Refresh quizzes list in background to update attempts & scores
             loadData();
           }}
+          onNavigateToPage={handleNavigateToPage}
         />
       ) : viewMode === 'results' && activeQuiz && activeResult ? (
         <QuizResults
           quiz={activeQuiz}
           attempt={activeResult.attempt}
           questions={activeResult.questions}
-          onRetake={() => startQuiz(activeQuiz)}
+          onRetake={() => startQuiz(activeQuiz, true)}
           onGenerateAnother={() => {
             setViewMode('list');
             setPreselectedDocId(
@@ -246,6 +311,7 @@ export const AIQuizzesPage: React.FC = () => {
             setViewMode('list');
             navigate('/dashboard/quizzes');
           }}
+          onNavigateToPage={handleNavigateToPage}
         />
       ) : (
         /* Quiz Hub & Library View */
@@ -448,7 +514,7 @@ export const AIQuizzesPage: React.FC = () => {
 
                       <div className="flex items-center space-x-2">
                         <button
-                          onClick={() => startQuiz(quiz)}
+                          onClick={() => startQuiz(quiz, hasAttempts)}
                           className="flex-1 py-2 px-3 rounded-xl bg-primaryPurple text-white text-xs font-bold hover:bg-deepPurple shadow-sm flex items-center justify-center space-x-1.5 transition-all"
                         >
                           <Play className="w-3.5 h-3.5 fill-current" />
@@ -482,6 +548,42 @@ export const AIQuizzesPage: React.FC = () => {
         preselectedDocumentId={preselectedDocId}
         onQuizGenerated={handleQuizGenerated}
       />
+
+      {/* PDF Citation Reader Split-Screen Drawer */}
+      {showPdfDrawer && pdfDrawerDoc && (
+        <div className="fixed inset-y-0 right-0 z-50 w-full sm:w-[480px] lg:w-[540px] bg-white shadow-2xl border-l border-slate-200 flex flex-col animate-in slide-in-from-right duration-200">
+          <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 bg-slate-50">
+            <div className="flex items-center gap-2 min-w-0">
+              <FileText className="w-4 h-4 text-primaryPurple shrink-0" />
+              <span className="text-xs font-bold text-darkText truncate">
+                {pdfDrawerDoc.originalFileName}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPdfDrawer(false)}
+              className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+              aria-label="Close PDF Reader"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-hidden">
+            <PDFReader
+              document={pdfDrawerDoc}
+              pdfBlobUrl={pdfBlobUrl}
+              loading={loadingPdf}
+              error={pdfError}
+              currentPage={targetPdfPage}
+              onPageChange={(pg) => setTargetPdfPage(pg)}
+              onDownload={() =>
+                documentApi.downloadDocumentFile(pdfDrawerDoc._id, pdfDrawerDoc.originalFileName)
+              }
+              pageMetadata={pdfDrawerDoc.pageMetadata}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Delete Confirmation Modal */}
       {quizToDelete && (

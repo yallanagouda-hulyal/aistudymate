@@ -3,16 +3,21 @@ import multer from 'multer';
 import { DocumentController } from '../controllers/document.controller.js';
 import { authenticateStudent } from '../middlewares/auth.middleware.js';
 import { uploadRateLimiter } from '../middlewares/rateLimiter.js';
+import { env } from '../config/env.js';
 
 const router = Router();
 
-// Configure Multer for in-memory processing
-// We set a 10MB limit in multer so files up to 10MB can reach our detailed validation
-// (where >5MB files receive a clean user-friendly 400 error)
+const MAX_UPLOAD_BYTES = env.MAX_PDF_FILE_SIZE_MB * 1024 * 1024;
+
+// Configure Multer for in-memory processing with exact 20 MB ceiling.
+// Note: Busboy emits 'limit' when `fileSize === fileSizeLimit`, so setting
+// `fileSize: MAX_UPLOAD_BYTES + 1` allows files up to and including exact
+// `20 * 1024 * 1024` bytes while aborting at byte `20 * 1024 * 1024 + 1`.
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
-    fileSize: 10 * 1024 * 1024,
+    fileSize: MAX_UPLOAD_BYTES + 1,
+    files: 1,
   },
 });
 
@@ -25,7 +30,7 @@ function handleUploadMiddleware(req: Request, res: Response, next: NextFunction)
           res.status(400).json({
             success: false,
             error: {
-              message: 'PDF file exceeds the maximum allowed size of 5 MB.',
+              message: `PDF file exceeds the maximum allowed size of ${env.MAX_PDF_FILE_SIZE_MB} MB.`,
               statusCode: 400,
             },
           });

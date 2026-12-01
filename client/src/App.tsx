@@ -17,6 +17,10 @@ import { StudyLibraryPage } from './pages/dashboard/StudyLibraryPage';
 import { AINotesPage } from './pages/dashboard/AINotesPage';
 import { AISummariesPage } from './pages/dashboard/AISummariesPage';
 import { AIQuizzesPage } from './pages/dashboard/AIQuizzesPage';
+import { AIMindMapsPage } from './pages/dashboard/AIMindMapsPage';
+import { AIMockTestsPage } from './pages/dashboard/AIMockTestsPage';
+import { AIFlashcardsPage } from './pages/dashboard/AIFlashcardsPage';
+import { AITutorPage } from './pages/dashboard/AITutorPage';
 import { ProfileSettingsPage } from './pages/dashboard/ProfileSettingsPage';
 import { ComingSoonWorkspacePage } from './pages/dashboard/ComingSoonWorkspacePage';
 
@@ -84,8 +88,13 @@ const AppContent: React.FC = () => {
             <Route path="summaries" element={<AISummariesPage />} />
             <Route path="quizzes" element={<AIQuizzesPage />} />
             <Route path="quizzes/:quizId" element={<AIQuizzesPage />} />
-            <Route path="mock-tests" element={<ComingSoonWorkspacePage moduleKey="mock-tests" />} />
-            <Route path="flashcards" element={<ComingSoonWorkspacePage moduleKey="flashcards" />} />
+            <Route path="mind-maps" element={<AIMindMapsPage />} />
+            <Route path="mind-maps/:mindMapId" element={<AIMindMapsPage />} />
+            <Route path="mock-tests" element={<AIMockTestsPage />} />
+            <Route path="mock-tests/:testId" element={<AIMockTestsPage />} />
+            <Route path="flashcards" element={<AIFlashcardsPage />} />
+            <Route path="flashcards/:deckName" element={<AIFlashcardsPage />} />
+            <Route path="tutor" element={<AITutorPage />} />
             <Route path="planner" element={<ComingSoonWorkspacePage moduleKey="planner" />} />
             <Route path="performance" element={<ComingSoonWorkspacePage moduleKey="performance" />} />
             <Route path="previous-papers" element={<ComingSoonWorkspacePage moduleKey="previous-papers" />} />

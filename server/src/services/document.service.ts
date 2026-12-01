@@ -9,6 +9,7 @@ import { DocumentModel, DocumentPage, IDocument, IPageMetadata } from '../models
 import { AIJob } from '../models/AIJob.js';
 import { Note, Summary } from '../models/NoteAndSummary.js';
 import { Quiz, QuizAttempt } from '../models/Quiz.js';
+import { TutorConversation, TutorMessage } from '../models/TutorConversation.js';
 import { env } from '../config/env.js';
 import { sanitizeErrorMessage } from '../utils/sanitizer.js';
 
@@ -42,13 +43,27 @@ export interface ParsedPdfResult {
 }
 
 // Helper to reliably invoke pdf-parse across v1 and v2 CJS/ESM bundles
-async function parsePdf(buffer: Buffer): Promise<ParsedPdfResult> {
+// Uses a zero-copy Uint8Array view over the existing Buffer and checks page count
+// immediately after loading the PDF catalog before extracting page text when over maxPages.
+async function parsePdf(buffer: Buffer, maxPages?: number): Promise<ParsedPdfResult> {
   const mod: any = pdfParseModule;
   const PDFParse = mod.PDFParse || mod.default?.PDFParse;
 
   if (typeof PDFParse === 'function' && PDFParse.prototype?.getText) {
     const parser = new PDFParse({ data: buffer });
     try {
+      if (maxPages && maxPages > 0 && typeof parser.load === 'function') {
+        const doc = await parser.load();
+        const totalPages = typeof doc?.numPages === 'number' ? doc.numPages : 0;
+        if (totalPages > maxPages) {
+          return {
+            numpages: totalPages,
+            text: '',
+            pages: [],
+          };
+        }
+      }
+
       const result = await parser.getText();
       const numpages = result.total || (result.pages ? result.pages.length : 1);
       return {
@@ -160,8 +175,8 @@ export class DocumentProcessingService {
   /**
    * Validate PDF buffer against platform requirements:
    * 1. Magic number check: must start with '%PDF-'
-   * 2. Size limit: max 5 MB
-   * 3. Page count: max 25 pages
+   * 2. Size limit: max 20 MB (20 * 1024 * 1024 bytes)
+   * 3. Page count: max 50 pages
    * 4. Corrupted / Password-protected checks
    * 5. Text-selectable check: reject scanned / image-only PDFs
    */
@@ -197,7 +212,7 @@ export class DocumentProcessingService {
 
     // 3. Parse and extract PDF text
     try {
-      const parsed = await parsePdf(buffer);
+      const parsed = await parsePdf(buffer, env.MAX_PDF_PAGES);
       const pageCount = parsed.numpages;
       const rawText = parsed.text || '';
       const textLength = rawText.trim().length;
@@ -209,7 +224,7 @@ export class DocumentProcessingService {
           errorMessage: `PDF exceeds the maximum limit of ${env.MAX_PDF_PAGES} pages (uploaded file has ${pageCount} pages).`,
           statusCode: 400,
           pageCount,
-          extractedText: rawText,
+          extractedText: '',
           contentHash,
         };
       }
@@ -465,10 +480,21 @@ export class DocumentProcessingService {
       ),
     ]);
 
-    // 4. Delete DocumentPage chunks
+    // 4. Delete Tutor conversations and messages for this document
+    const tutorConvs = await TutorConversation.find({
+      documentId: doc._id,
+      studentId: doc.studentId,
+    }).select('_id');
+    if (tutorConvs.length > 0) {
+      const convIds = tutorConvs.map((c) => c._id);
+      await TutorMessage.deleteMany({ conversationId: { $in: convIds } });
+      await TutorConversation.deleteMany({ _id: { $in: convIds } });
+    }
+
+    // 5. Delete DocumentPage chunks
     await DocumentPage.deleteMany({ documentId: doc._id });
 
-    // 5. Safely unlink physical PDF file (only if inside intended storage directory)
+    // 6. Safely unlink physical PDF file (only if inside intended storage directory)
     // Perform file cleanup BEFORE removing the Document tombstone so that if fs.unlink
     // encounters a transient filesystem error on a valid stored file, the tombstone record
     // (`isDeleting: true`) remains in MongoDB for retryable cleanup rather than orphaning the file.

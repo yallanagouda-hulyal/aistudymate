@@ -100,12 +100,12 @@ export const StudyLibraryPage: React.FC = () => {
       return;
     }
 
-    // Frontend validation 2: Size limit (5 MB)
-    if (file.size > 5 * 1024 * 1024) {
+    // Frontend validation 2: Size limit (20 MB)
+    if (file.size > 20 * 1024 * 1024) {
       setErrorMessage(
         language === 'kn'
-          ? 'PDF ಫೈಲ್ ಗರಿಷ್ಠ 5 MB ಮಿತಿಗಿಂತ ಹೆಚ್ಚಾಗಿದೆ. ದಯವಿಟ್ಟು ಚಿಕ್ಕ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.'
-          : 'File exceeds maximum allowed size of 5 MB. Please upload a smaller PDF.'
+          ? 'PDF ಫೈಲ್ ಗರಿಷ್ಠ 20 MB ಮಿತಿಗಿಂತ ಹೆಚ್ಚಾಗಿದೆ. ದಯವಿಟ್ಟು ಚಿಕ್ಕ ಫೈಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.'
+          : 'File exceeds maximum allowed size of 20 MB. Please upload a smaller PDF.'
       );
       return;
     }
@@ -319,8 +319,8 @@ export const StudyLibraryPage: React.FC = () => {
               <p className="text-xs sm:text-sm font-semibold">{errorMessage}</p>
               <p className="text-[11px] text-rose-700 mt-0.5">
                 {language === 'kn'
-                  ? 'ಸೂಚನೆ: ಕೇವಲ ಪಠ್ಯ ಆಯ್ಕೆ ಮಾಡಬಹುದಾದ PDF ಗಳನ್ನು (ಗರಿಷ್ಠ 5 MB / 25 ಪುಟಗಳು) ಬೆಂಬಲಿಸಲಾಗುತ್ತದೆ.'
-                  : 'Requirement: Text-selectable PDFs up to 5 MB and 25 pages only. Scanned images are not supported.'}
+                  ? 'ಸೂಚನೆ: ಕೇವಲ ಪಠ್ಯ ಆಯ್ಕೆ ಮಾಡಬಹುದಾದ PDF ಗಳನ್ನು (ಗರಿಷ್ಠ 20 MB / 50 ಪುಟಗಳು) ಬೆಂಬಲಿಸಲಾಗುತ್ತದೆ.'
+                  : 'Requirement: Text-selectable PDFs up to 20 MB and 50 pages only. Scanned images are not supported.'}
               </p>
             </div>
           </div>
@@ -416,10 +416,10 @@ export const StudyLibraryPage: React.FC = () => {
                 📄 PDF Only
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200">
-                ⚡ Max 5 MB
+                ⚡ Max 20 MB
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200">
-                📖 Max 25 Pages
+                📖 Max 50 Pages
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200">
                 🔒 Private & Encrypted

@@ -1,7 +1,9 @@
 import mongoose, { Document as MongooseDocument, Schema } from 'mongoose';
 
 export type QuizDifficulty = 'easy' | 'medium' | 'hard' | 'mixed';
-export type QuizQuestionCount = 5 | 10 | 15 | 20;
+export type QuizQuestionCount = 5 | 10 | 15 | 20 | 25 | 30;
+export type QuizTestType = 'practice_quiz' | 'mock_test';
+export type QuizSubmissionReason = 'manual' | 'time_expired';
 
 export interface IQuizQuestion {
   questionId: string;
@@ -21,6 +23,11 @@ export interface IQuiz extends MongooseDocument {
   title: string;
   numQuestions: number;
   difficulty: QuizDifficulty;
+  testType: QuizTestType;
+  durationMinutes?: number;
+  marksPerCorrect: number;
+  negativeMarksPerIncorrect: number;
+  cutoffScore?: number;
   targetExam: string;
   customFocus?: string;
   pageRange: {
@@ -92,13 +99,40 @@ const quizSchema = new Schema<IQuiz>(
     numQuestions: {
       type: Number,
       required: true,
-      enum: [5, 10, 15, 20],
+      enum: [5, 10, 15, 20, 25, 30],
       default: 10,
     },
     difficulty: {
       type: String,
       enum: ['easy', 'medium', 'hard', 'mixed'],
       default: 'medium',
+    },
+    testType: {
+      type: String,
+      enum: ['practice_quiz', 'mock_test'],
+      default: 'practice_quiz',
+      index: true,
+    },
+    durationMinutes: {
+      type: Number,
+      min: 1,
+      max: 300,
+      default: null,
+    },
+    marksPerCorrect: {
+      type: Number,
+      min: 0,
+      default: 1,
+    },
+    negativeMarksPerIncorrect: {
+      type: Number,
+      min: 0,
+      default: 0,
+    },
+    cutoffScore: {
+      type: Number,
+      min: 0,
+      default: null,
     },
     targetExam: { type: String, default: 'ssc', index: true },
     customFocus: { type: String, trim: true },
@@ -137,6 +171,19 @@ export interface IQuizAnswerSubmission {
   isCorrect?: boolean;
 }
 
+export interface IQuizDraftAnswer {
+  questionIndex: number;
+  questionId: string;
+  selectedOptionIndex?: number | null;
+  isMarkedForReview?: boolean;
+  savedAt?: Date;
+}
+
+export interface IQuizDisplayOrder {
+  questionIds: string[];
+  optionOrders?: Record<string, number[]>;
+}
+
 export interface IQuizAttempt extends MongooseDocument {
   studentId: mongoose.Types.ObjectId;
   userId?: mongoose.Types.ObjectId;
@@ -144,12 +191,22 @@ export interface IQuizAttempt extends MongooseDocument {
   documentId?: mongoose.Types.ObjectId | null;
   submissionKey?: string;
   answers: IQuizAnswerSubmission[];
+  draftAnswers?: IQuizDraftAnswer[];
+  draftRevision?: number;
+  lastSavedAt?: Date;
+  displayOrder?: IQuizDisplayOrder;
   totalQuestions: number;
   correctAnswers: number;
   incorrectAnswers: number;
   unansweredCount: number;
+  totalMarks: number;
+  marksObtained: number; // gross marks before deductions
+  negativeMarksDeducted: number;
+  netScore: number;
+  isQualifiedCutoff?: boolean | null;
   scorePercentage: number;
   timeSpentSeconds: number;
+  submissionReason: QuizSubmissionReason;
   status: 'in_progress' | 'completed' | 'abandoned';
   startedAt: Date;
   completedAt?: Date;
@@ -190,12 +247,37 @@ const quizAttemptSchema = new Schema<IQuizAttempt>(
         isCorrect: { type: Boolean, default: false },
       },
     ],
+    draftAnswers: [
+      {
+        questionIndex: { type: Number, required: true },
+        questionId: { type: String, required: true },
+        selectedOptionIndex: { type: Number, default: null },
+        isMarkedForReview: { type: Boolean, default: false },
+        savedAt: { type: Date, default: Date.now },
+      },
+    ],
+    draftRevision: { type: Number, default: 0 },
+    lastSavedAt: { type: Date },
+    displayOrder: {
+      questionIds: { type: [String], default: undefined },
+      optionOrders: { type: Schema.Types.Mixed, default: undefined },
+    },
     totalQuestions: { type: Number, required: true },
     correctAnswers: { type: Number, default: 0 },
     incorrectAnswers: { type: Number, default: 0 },
     unansweredCount: { type: Number, default: 0 },
+    totalMarks: { type: Number, default: 0 },
+    marksObtained: { type: Number, default: 0 },
+    negativeMarksDeducted: { type: Number, default: 0 },
+    netScore: { type: Number, default: 0 },
+    isQualifiedCutoff: { type: Boolean, default: null },
     scorePercentage: { type: Number, default: 0 },
     timeSpentSeconds: { type: Number, default: 0 },
+    submissionReason: {
+      type: String,
+      enum: ['manual', 'time_expired'],
+      default: 'manual',
+    },
     status: {
       type: String,
       enum: ['in_progress', 'completed', 'abandoned'],

@@ -21,6 +21,7 @@ import { documentApi } from '../../services/documentApi';
 import { aiApi } from '../../services/aiApi';
 import { DocumentItem } from '../../types/document';
 import { NoteItem, NoteType, AIJob } from '../../types/ai';
+import { MarkdownContentRenderer } from '../../components/workspace/MarkdownContentRenderer';
 
 export const AINotesPage: React.FC = () => {
 
@@ -667,8 +668,10 @@ export const AINotesPage: React.FC = () => {
                     />
                   </div>
                 ) : (
-                  <div className="prose prose-purple max-w-none text-xs sm:text-sm text-slate-700 leading-relaxed space-y-3 whitespace-pre-wrap">
-                    {activeNote.content || activeNote.contentMarkdown}
+                  <div className="prose prose-purple max-w-none text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    <MarkdownContentRenderer
+                      content={activeNote.content || activeNote.contentMarkdown || ''}
+                    />
                   </div>
                 )}
 

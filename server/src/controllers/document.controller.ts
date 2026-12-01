@@ -103,6 +103,11 @@ export class DocumentController {
           statusCode,
         },
       });
+    } finally {
+      // Release Multer buffer reference immediately after upload processing completes
+      if (req.file) {
+        (req as unknown as { file?: undefined }).file = undefined;
+      }
     }
   }
 

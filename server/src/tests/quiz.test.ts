@@ -6,6 +6,7 @@ import { AIJob } from '../models/AIJob.js';
 import { Quiz, QuizAttempt } from '../models/Quiz.js';
 import { DocumentProcessingService } from '../services/document.service.js';
 import { AIJobProcessorService } from '../services/aiJobProcessor.service.js';
+import { AIProviderService } from '../services/aiProvider.service.js';
 import { buildValidPdf } from './pdf-builder.js';
 import { env } from '../config/env.js';
 import { Server } from 'http';
@@ -542,6 +543,461 @@ async function runQuizPhase7Tests() {
         scenario: '16. Daily quota limit enforcement triggers HTTP 429',
         passed,
         details: `Status ${res.status}: ${data.error?.message}`,
+      });
+    }
+
+    // -------------------------------------------------------------
+    // Task 5B Unit & Reliability Tests: Timeout, N+2 Buffer, Unicode Script Validation
+    // -------------------------------------------------------------
+
+    // 17. Provider Timeout Configuration
+    {
+      const quizTimeout = AIProviderService.QUIZ_PROVIDER_TIMEOUT_MS;
+      const mindmapTimeout = AIProviderService.MINDMAP_PROVIDER_TIMEOUT_MS;
+      const flashcardTimeout = AIProviderService.FLASHCARD_PROVIDER_TIMEOUT_MS;
+      const globalTimeout = env.AI_PROVIDER_TIMEOUT_MS;
+
+      const passed =
+        quizTimeout === 150000 &&
+        mindmapTimeout === 180000 &&
+        flashcardTimeout === 120000 &&
+        globalTimeout === 60000;
+
+      results.push({
+        scenario: '17. Quiz generation provider timeout is 150000ms and distinct from other features',
+        passed,
+        details: `Quiz: ${quizTimeout}ms, MindMap: ${mindmapTimeout}ms, Flashcard: ${flashcardTimeout}ms, Global: ${globalTimeout}ms`,
+      });
+    }
+
+    // 18. N+2 Buffer: Request for 20 questions with 22 candidates (where 2 are invalid) returns exactly 20
+    {
+      const validPages = [1, 2, 3];
+      // Generate 22 candidates: 20 valid + 1 duplicate stem + 1 bad option count
+      const candidateQuestions: any[] = [];
+      for (let i = 1; i <= 20; i++) {
+        candidateQuestions.push({
+          questionText: `Candidate Question Number ${i}: What is the primary historical significance of event ${i}?`,
+          options: [
+            `Option A regarding historical event ${i} in detail`,
+            `Option B regarding historical event ${i} in detail`,
+            `Option C regarding historical event ${i} in detail`,
+            `Option D regarding historical event ${i} in detail`,
+          ],
+          correctOptionIndex: (i - 1) % 4,
+          explanation: `Historical records on page 1 explicitly document event ${i} in detail.`,
+          sourcePageNumber: 1,
+          difficulty: 'medium',
+        });
+      }
+      // Candidate 21: duplicate of question 1
+      candidateQuestions.push({
+        questionText: `Candidate Question Number 1: What is the primary historical significance of event 1?`,
+        options: ['Opt A', 'Opt B', 'Opt C', 'Opt D'],
+        correctOptionIndex: 0,
+        explanation: 'Historical records on page 1 document event 1.',
+        sourcePageNumber: 1,
+        difficulty: 'medium',
+      });
+      // Candidate 22: invalid options (only 3 options)
+      candidateQuestions.push({
+        questionText: `Candidate Question Number 22: What is the primary significance of event 22?`,
+        options: ['Opt A', 'Opt B', 'Opt C'],
+        correctOptionIndex: 0,
+        explanation: 'Historical records on page 1 document event 22.',
+        sourcePageNumber: 1,
+        difficulty: 'medium',
+      });
+
+      const validated = AIProviderService.validateAndSanitizeQuizQuestions(
+        {
+          title: 'Comprehensive 20 Question Assessment',
+          questions: candidateQuestions,
+        },
+        validPages,
+        20
+      );
+
+      const passed =
+        validated.questions.length === 20 &&
+        validated.questions[0].questionText.includes('Candidate Question Number 1') &&
+        validated.questions[19].questionText.includes('Candidate Question Number 20');
+
+      results.push({
+        scenario: '18. N+2 buffer returns exactly requested count (20) after filtering invalid & duplicate candidates',
+        passed,
+        details: `Received candidates: 22, Validated returned: ${validated.questions.length}`,
+      });
+    }
+
+    // 19. Duplicate candidate stems are safely removed
+    {
+      const validPages = [1];
+      const candidates: any[] = [
+        {
+          questionText: 'Identical Question Stem on Indian Freedom Struggle in 1857?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 0,
+          explanation: 'Source notes on page 1 confirm 1857 revolt details.',
+          sourcePageNumber: 1,
+          difficulty: 'easy',
+        },
+        {
+          questionText: 'Identical Question Stem on Indian Freedom Struggle in 1857?', // duplicate!
+          options: ['Option 1 text', 'Option 2 text', 'Option 3 text', 'Option 4 text'],
+          correctOptionIndex: 1,
+          explanation: 'Source notes on page 1 confirm 1857 revolt details.',
+          sourcePageNumber: 1,
+          difficulty: 'easy',
+        },
+        {
+          questionText: 'Second Unique Question Stem on Non-Cooperation Movement 1920?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 2,
+          explanation: 'Source notes on page 1 confirm 1920 movement details.',
+          sourcePageNumber: 1,
+          difficulty: 'easy',
+        },
+        {
+          questionText: 'Third Unique Question Stem on Indian Independence Act 1947?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 3,
+          explanation: 'Source notes on page 1 confirm 1947 act provisions.',
+          sourcePageNumber: 1,
+          difficulty: 'easy',
+        },
+        {
+          questionText: 'Fourth Unique Question Stem on Civil Disobedience Movement 1930?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 0,
+          explanation: 'Source notes on page 1 confirm 1930 movement details.',
+          sourcePageNumber: 1,
+          difficulty: 'easy',
+        },
+        {
+          questionText: 'Fifth Unique Question Stem on Quit India Resolution in August 1942?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 1,
+          explanation: 'Source notes on page 1 confirm 1942 movement details.',
+          sourcePageNumber: 1,
+          difficulty: 'easy',
+        },
+        {
+          questionText: 'Sixth Unique Question Stem on Simon Commission Arrival 1928?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 2,
+          explanation: 'Source notes on page 1 confirm 1928 commission details.',
+          sourcePageNumber: 1,
+          difficulty: 'easy',
+        },
+      ];
+
+      const validated = AIProviderService.validateAndSanitizeQuizQuestions(
+        { title: 'Deduplication Test Quiz', questions: candidates },
+        validPages,
+        5
+      );
+
+      const passed =
+        validated.questions.length === 5 &&
+        new Set(validated.questions.map((q) => q.questionText)).size === 5;
+
+      results.push({
+        scenario: '19. Duplicate candidate questions are removed and exactly 5 unique questions returned',
+        passed,
+        details: `Unique stems in output: ${new Set(validated.questions.map((q) => q.questionText)).size}`,
+      });
+    }
+
+    // 20. Graceful failure when valid questions remaining < requestedCount
+    {
+      const validPages = [1];
+      // Only 3 valid questions when 5 are requested
+      const candidateQuestions: any[] = [
+        {
+          questionText: 'Valid Question One on Indian Constitutional Framework?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 0,
+          explanation: 'Source text on page 1 outlines the constitutional framework.',
+          sourcePageNumber: 1,
+        },
+        {
+          questionText: 'Valid Question Two on Fundamental Rights in Part III?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 1,
+          explanation: 'Source text on page 1 defines Part III fundamental rights.',
+          sourcePageNumber: 1,
+        },
+        {
+          questionText: 'Valid Question Three on Directive Principles in Part IV?',
+          options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+          correctOptionIndex: 2,
+          explanation: 'Source text on page 1 defines Part IV directive principles.',
+          sourcePageNumber: 1,
+        },
+      ];
+
+      let threwExpectedError = false;
+      let errorMsg = '';
+      try {
+        AIProviderService.validateAndSanitizeQuizQuestions(
+          { title: 'Insufficient Candidates Quiz', questions: candidateQuestions },
+          validPages,
+          5
+        );
+      } catch (err: any) {
+        threwExpectedError = true;
+        errorMsg = err?.message || '';
+      }
+
+      const passed =
+        threwExpectedError &&
+        errorMsg.includes('required 5 valid questions, but only 3 passed quality checks');
+
+      results.push({
+        scenario: '20. Fails gracefully with actionable error when fewer than N valid questions remain',
+        passed,
+        details: `Threw expected error: ${threwExpectedError} (${errorMsg.slice(0, 70)}...)`,
+      });
+    }
+
+    // 21. Rejection of Kannada characters in Question Text
+    {
+      const validPages = [1];
+      const kannadaQuestion = {
+        title: 'Kannada Infiltration Quiz',
+        questions: [
+          {
+            // Kannada characters: ಭಾರತದ ಇತಿಹಾಸ (History of India)
+            questionText: 'What was the consequence of ಭಾರತದ ಇತಿಹಾಸ in the year 1857?',
+            options: ['Option A text', 'Option B text', 'Option C text', 'Option D text'],
+            correctOptionIndex: 0,
+            explanation: 'Source text on page 1 describes the 1857 events in detail.',
+            sourcePageNumber: 1,
+          },
+        ],
+      };
+
+      let threw = false;
+      let details = '';
+      try {
+        AIProviderService.validateAndSanitizeQuizQuestions(kannadaQuestion, validPages, 5);
+      } catch (err: any) {
+        threw = true;
+        details = err?.message || '';
+      }
+
+      const passed = threw && details.includes('Kannada');
+
+      results.push({
+        scenario: '21. Kannada Unicode characters in question text are rejected',
+        passed,
+        details: `Caught validation rejection: ${details.slice(0, 80)}...`,
+      });
+    }
+
+    // 22. Rejection of Kannada characters in Options
+    {
+      const validPages = [1];
+      const kannadaOption = {
+        title: 'Kannada Option Quiz',
+        questions: [
+          {
+            questionText: 'Which movement was initiated by Mahatma Gandhi in 1920?',
+            options: [
+              'Non-Cooperation Movement',
+              'ಅಸಹಕಾರ ಚಳುವಳಿ (Non-cooperation)', // Kannada
+              'Civil Disobedience Movement',
+              'Quit India Movement',
+            ],
+            correctOptionIndex: 0,
+            explanation: 'Source text on page 1 confirms 1920 movement.',
+            sourcePageNumber: 1,
+          },
+        ],
+      };
+
+      let threw = false;
+      let details = '';
+      try {
+        AIProviderService.validateAndSanitizeQuizQuestions(kannadaOption, validPages, 5);
+      } catch (err: any) {
+        threw = true;
+        details = err?.message || '';
+      }
+
+      const passed = threw && details.includes('Kannada');
+
+      results.push({
+        scenario: '22. Kannada Unicode characters in options are rejected',
+        passed,
+        details: `Caught validation rejection: ${details.slice(0, 80)}...`,
+      });
+    }
+
+    // 23. Rejection of Kannada characters in Explanations
+    {
+      const validPages = [1];
+      const kannadaExplanation = {
+        title: 'Kannada Explanation Quiz',
+        questions: [
+          {
+            questionText: 'Which movement was initiated by Mahatma Gandhi in 1920?',
+            options: [
+              'Non-Cooperation Movement',
+              'Swadeshi Movement',
+              'Civil Disobedience Movement',
+              'Quit India Movement',
+            ],
+            correctOptionIndex: 0,
+            explanation: 'ಇದು ಐತಿಹಾಸಿಕ ಚಳುವಳಿ (This is a historic movement) on page 1.', // Kannada
+            sourcePageNumber: 1,
+          },
+        ],
+      };
+
+      let threw = false;
+      let details = '';
+      try {
+        AIProviderService.validateAndSanitizeQuizQuestions(kannadaExplanation, validPages, 5);
+      } catch (err: any) {
+        threw = true;
+        details = err?.message || '';
+      }
+
+      const passed = threw && details.includes('Kannada');
+
+      results.push({
+        scenario: '23. Kannada Unicode characters in explanation are rejected',
+        passed,
+        details: `Caught validation rejection: ${details.slice(0, 80)}...`,
+      });
+    }
+
+    // 24. Rejection of Kannada characters in Quiz Title
+    {
+      const validPages = [1];
+      const kannadaTitle = {
+        title: 'ಭಾರತದ ಸ್ವಾತಂತ್ರ್ಯ ಸಂಗ್ರಾಮ Quiz', // Kannada title
+        questions: [
+          {
+            questionText: 'Which movement was initiated by Mahatma Gandhi in 1920?',
+            options: ['Option A', 'Option B', 'Option C', 'Option D'],
+            correctOptionIndex: 0,
+            explanation: 'Page 1 describes the 1920 movement.',
+            sourcePageNumber: 1,
+          },
+        ],
+      };
+
+      let threw = false;
+      let details = '';
+      try {
+        AIProviderService.validateAndSanitizeQuizQuestions(kannadaTitle, validPages, 5);
+      } catch (err: any) {
+        threw = true;
+        details = err?.message || '';
+      }
+
+      const passed = threw && details.includes('Kannada');
+
+      results.push({
+        scenario: '24. Kannada Unicode characters in quiz title are rejected',
+        passed,
+        details: `Caught validation rejection: ${details.slice(0, 80)}...`,
+      });
+    }
+
+    // 25. Normal English, numbers, mathematical notations & symbols remain valid
+    {
+      const validPages = [1];
+      const mathAndSymbolsQuiz = {
+        title: 'Physics & Mathematical Constants Exam Quiz 2026',
+        questions: [
+          {
+            questionText: 'What is the value of gravitational acceleration g ≈ 9.8 m/s² and π ≈ 3.14159?',
+            options: [
+              'Constant g = 9.80665 m/s²; E = mc² (Einstein 1905)',
+              'Variable g = 0 m/s²; F = m × a = 0',
+              'Negative g = -100 m/s²; Δx = v₀t + ½at²',
+              'Undefined; ratio α/β ≤ 10⁻⁴ (p-value < 0.05)',
+            ],
+            correctOptionIndex: 0,
+            explanation: 'According to page 1, Newtonian mechanics establishes g ≈ 9.8 m/s² and E = mc² for rest energy.',
+            sourcePageNumber: 1,
+            difficulty: 'hard',
+          },
+          {
+            questionText: 'Which chemical reaction represents photosynthesis with 6CO₂ + 6H₂O -> C₆H₁₂O₆ + 6O₂?',
+            options: [
+              'Photosynthetic conversion: 6CO₂ + 6H₂O + photons -> C₆H₁₂O₆ + 6O₂',
+              'Cellular respiration: C₆H₁₂O₆ + 6O₂ -> 6CO₂ + 6H₂O + 38 ATP',
+              'Fermentation reaction: C₆H₁₂O₆ -> 2C₂H₅OH + 2CO₂',
+              'Combustion: CH₄ + 2O₂ -> CO₂ + 2H₂O (ΔH = -891 kJ/mol)',
+            ],
+            correctOptionIndex: 0,
+            explanation: 'Source text on page 1 confirms photosynthesis equation 6CO₂ + 6H₂O -> C₆H₁₂O₆ + 6O₂.',
+            sourcePageNumber: 1,
+            difficulty: 'medium',
+          },
+          {
+            questionText: 'In financial economics, what does the formula ROI = (Gain - Cost) / Cost × 100% compute?',
+            options: [
+              'Return on Investment percentage: ROI = (Net Profit / Total Cost) × 100%',
+              'Compound Annual Growth Rate: CAGR = (EV / BV)^(1/n) - 1',
+              'Internal Rate of Return: NPV = ∑ [CF_t / (1 + r)^t] = 0',
+              'Debt-to-Equity Ratio: D/E = Total Liabilities / Shareholder Equity',
+            ],
+            correctOptionIndex: 0,
+            explanation: 'Financial accounting standards on page 1 state ROI = (Gain - Cost) / Cost × 100%.',
+            sourcePageNumber: 1,
+            difficulty: 'easy',
+          },
+          {
+            questionText: 'Under Indian Constitutional Law, Article 21 guarantees "Protection of Life & Personal Liberty"?',
+            options: [
+              'Article 21: No person shall be deprived of his life or liberty except by procedure established by law.',
+              'Article 19: Protection of 6 freedoms regarding speech, assembly & movement.',
+              'Article 14: Equality before law & equal protection within territory of India.',
+              'Article 32: Constitutional remedies through Supreme Court writs (Habeas Corpus).',
+            ],
+            correctOptionIndex: 0,
+            explanation: 'Page 1 explicitly details Article 21 protection of life and personal liberty.',
+            sourcePageNumber: 1,
+            difficulty: 'medium',
+          },
+          {
+            questionText: 'Which statistical test evaluates whether two categorical variables are independent: χ² or t-test?',
+            options: [
+              'Pearson\'s Chi-Square Test (χ² = ∑ [(O - E)² / E]) with df = (r - 1)(c - 1)',
+              'Student\'s two-sample t-test with pooled variance s_p²',
+              'One-way ANOVA F-statistic: F = MS_between / MS_within',
+              'Mann-Whitney U non-parametric rank sum test',
+            ],
+            correctOptionIndex: 0,
+            explanation: 'Source page 1 demonstrates Pearson\'s Chi-Square Test with χ² = ∑ [(O - E)² / E].',
+            sourcePageNumber: 1,
+            difficulty: 'hard',
+          },
+        ],
+      };
+
+      const validated = AIProviderService.validateAndSanitizeQuizQuestions(
+        mathAndSymbolsQuiz,
+        validPages,
+        5
+      );
+
+      const passed =
+        validated.questions.length === 5 &&
+        validated.questions[0].questionText.includes('π ≈ 3.14159') &&
+        validated.questions[1].questionText.includes('6CO₂ + 6H₂O') &&
+        validated.questions[4].options[0].includes('χ² = ∑');
+
+      results.push({
+        scenario: '25. Mathematical notation, scientific formulas, punctuation & symbols are preserved and accepted',
+        passed,
+        details: `Successfully validated ${validated.questions.length} questions containing formulas and symbols`,
       });
     }
   } catch (error) {

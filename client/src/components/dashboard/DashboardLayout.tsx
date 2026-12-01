@@ -18,7 +18,9 @@ import {
   LogOut, 
   Languages, 
   ChevronRight,
-  Home
+  Home,
+  Network,
+  Bot
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
@@ -78,13 +80,20 @@ const SIDEBAR_ITEMS: SidebarNavItem[] = [
     isAvailable: true,
   },
   {
+    id: 'mindMaps',
+    labelEn: 'AI Mind Maps',
+    labelKn: 'ಎಐ ಮೈಂಡ್ ಮ್ಯಾಪ್‌ಗಳು',
+    path: '/dashboard/mind-maps',
+    icon: Network,
+    isAvailable: true,
+  },
+  {
     id: 'mockTests',
     labelEn: 'Mock Tests',
     labelKn: 'ಅಣಕು ಪರೀಕ್ಷೆಗಳು',
     path: '/dashboard/mock-tests',
     icon: Timer,
-    isAvailable: false,
-    phaseBadge: 'v1.2',
+    isAvailable: true,
   },
   {
     id: 'flashcards',
@@ -92,8 +101,15 @@ const SIDEBAR_ITEMS: SidebarNavItem[] = [
     labelKn: 'ಫ್ಲ್ಯಾಶ್‌ಕಾರ್ಡ್‌ಗಳು',
     path: '/dashboard/flashcards',
     icon: Layers,
-    isAvailable: false,
-    phaseBadge: 'v1.1',
+    isAvailable: true,
+  },
+  {
+    id: 'tutor',
+    labelEn: 'AI Study Tutor',
+    labelKn: 'ಎಐ ಅಧ್ಯಯನ ಬೋಧಕ',
+    path: '/dashboard/tutor',
+    icon: Bot,
+    isAvailable: true,
   },
   {
     id: 'planner',

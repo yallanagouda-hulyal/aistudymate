@@ -32,7 +32,7 @@ const MODULE_CONFIGS: Record<string, ComingSoonModuleConfig> = {
     phase: 'Phase 4',
     icon: FolderKanban,
     description:
-      'Upload your personal textbook PDFs (up to 5 MB / 25 pages) and browse verified platform materials for SSC, Railway, and Police examinations.',
+      'Upload your personal textbook PDFs (up to 20 MB / 50 pages) and browse verified platform materials for SSC, Railway, and Police examinations.',
     features: [
       'Private PDF storage with strict ownership checks',
       'Selectable text extraction & page chunking without OCR delay',

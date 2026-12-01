@@ -21,6 +21,8 @@
     "test:benchmark": "tsx src/tests/ai-benchmark.test.ts",
     "test:integrity": "tsx src/tests/data-integrity.test.ts",
     "test:schema": "tsx src/tests/schema-security.test.ts",
+    "test:mindmap": "tsx src/tests/mindmap.test.ts",
+    "test:flashcard": "tsx src/tests/flashcard.test.ts",
     "eval:benchmark": "tsx src/tests/ai-benchmark.test.ts"
   },
   "dependencies": {

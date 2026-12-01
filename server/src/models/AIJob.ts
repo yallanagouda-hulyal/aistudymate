@@ -1,14 +1,26 @@
 import mongoose, { Document as MongooseDocument, Schema } from 'mongoose';
+import { MindMapType } from './NoteAndSummary.js';
 
-export type AIJobType = 'notes' | 'summary' | 'quiz';
+export type AIJobType = 'notes' | 'summary' | 'quiz' | 'mindmap' | 'flashcards';
 export type AIJobStatus = 'pending' | 'processing' | 'completed' | 'failed';
 export type AIErrorCategory = 'retryable' | 'permanent';
 
 export interface IAIJobConfiguration {
   noteType?: 'short' | 'detailed' | 'chapter_wise' | 'key_points' | 'definitions';
   summaryType?: 'short' | 'detailed' | 'key_takeaways' | 'revision';
-  numQuestions?: 5 | 10 | 15 | 20;
+  numQuestions?: 5 | 10 | 15 | 20 | 25 | 30;
   difficulty?: 'easy' | 'medium' | 'hard' | 'mixed';
+  testType?: 'practice_quiz' | 'mock_test';
+  durationMinutes?: number;
+  marksPerCorrect?: number;
+  negativeMarksPerIncorrect?: number;
+  cutoffScore?: number;
+  mindMapType?: MindMapType;
+  maxDepth?: number;
+  deckName?: string;
+  cardCount?: number;
+  chapter?: string;
+  topic?: string;
   pageRange?: {
     startPage?: number;
     endPage?: number;
@@ -63,7 +75,7 @@ const aiJobSchema = new Schema<IAIJob>(
     },
     jobType: {
       type: String,
-      enum: ['notes', 'summary', 'quiz'],
+      enum: ['notes', 'summary', 'quiz', 'mindmap', 'flashcards'],
       required: true,
       index: true,
     },
